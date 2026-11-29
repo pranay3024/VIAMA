@@ -335,30 +335,26 @@ An admin can also re-run the sync on demand at any time by visiting
 
 ---
 
-## Ongoing and rescheduled surveys auto-cancel after Sunday 23:30 IST
+## Rescheduled surveys auto-cancel after Sunday 23:30 IST
 
-Only surveys with the **Ongoing** or **Rescheduled** status become **Cancelled**
-automatically once **Sunday 23:30 IST of their own week** passes. Groundwork
+Only surveys with the **Rescheduled** status become **Cancelled** automatically
+once **Sunday 23:30 IST of their reschedule week** passes. Ongoing, Groundwork
 Completed, Video Pending, Video Uploaded Pending Form, and Completed surveys are
-not auto-cancelled. Rescheduled surveys use the week they were rescheduled;
-ongoing surveys use their start-time week.
+not auto-cancelled.
 
-The cutoff is derived from the row's own week, not from "now": rescheduled on
-Wednesday → that coming Sunday 23:30; rescheduled Sunday morning → 23:30 the same
-day; an eligible survey still open from a previous week → cancelled on the next
-run.
+The cutoff is derived from the row's reschedule week, not from "now": rescheduled
+on Wednesday → that coming Sunday 23:30; rescheduled Sunday morning → 23:30 the
+same day; an eligible survey still open from a previous week → cancelled on the
+next run.
 
 The clock time is `RESCHEDULED_EXPIRY_HOUR` / `RESCHEDULED_EXPIRY_MINUTE` in
-`core/config.py`. Automatically cancelled surveys have no cancellation reason.
+`core/config.py`. Automatically cancelled surveys retain their reschedule reason.
 Changing the time is a two-line edit there — nothing else hardcodes it.
 
-23:30 is deliberately the last moment of the week before the Monday-00:00 rollover
-that clears the assignment, so a captain gets the whole of Sunday rather than
-losing the weekend at mid-afternoon. Nothing depends on that 30-minute margin:
-the deadline comes from the row's own anchor, so a sweep that first runs on Monday
-still finds last week's row overdue and cancels it. The only thing the late hour
-costs is that a reschedule created in the final half hour of Sunday is worth very
-little.
+23:30 gives a rescheduled survey the full Sunday before the Monday-00:00 rollover.
+The deadline comes from the row's own reschedule timestamp, so a sweep that first
+runs on Monday still finds last week's row overdue and cancels it. A reschedule
+created in the final half hour of Sunday is worth very little.
 
 **Two triggers, both already deployed with the code — no infra change needed:**
 

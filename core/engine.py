@@ -3104,11 +3104,11 @@ def run_weekly_reset(now=None, force=False, dry_run=False):
     }
 
 
-#: How many ongoing or rescheduled survey rows one expiry sweep will look at.
+#: How many rescheduled survey rows one expiry sweep will look at.
 RESCHEDULED_EXPIRY_SCAN_LIMIT = 500
 
-#: Survey statuses eligible for expiry at the end of their Mon-Sun week.
-SURVEY_EXPIRY_ELIGIBLE_STATUSES = ("ongoing", "rescheduled")
+#: Only rescheduled surveys are eligible for expiry at the end of their Mon-Sun week.
+SURVEY_EXPIRY_ELIGIBLE_STATUSES = ("rescheduled",)
 
 
 def _rescheduled_anchor_ist(survey):
@@ -3153,12 +3153,11 @@ def _survey_expiry_anchor_ist(survey):
 
 def expire_rescheduled_surveys(now=None, dry_run=False):
     """
-    Cancel every ongoing or rescheduled survey whose Sunday-23:30-IST deadline
-    has passed.
+    Cancel every rescheduled survey whose Sunday-23:30-IST deadline has passed.
 
     Other statuses, including groundwork-completed, video-pending, and completed,
-    are not selected. The cutoff is the survey's own week: the reschedule week for
-    rescheduled surveys, or the start-time week for ongoing surveys.
+    as well as ongoing surveys, are not selected. The cutoff is the survey's own
+    reschedule week.
 
     Idempotent - it only selects eligible, not-yet-cancelled rows, so running it
     on every dashboard load and on every cron tick is safe.
@@ -3255,13 +3254,18 @@ def expire_rescheduled_surveys(now=None, dry_run=False):
 
         stamp = utc_now()
         for survey, _deadline in overdue:
+            reschedule_reason = (
+                survey.captain_status_reason
+                if survey.status == SURVEY_RESCHEDULED
+                else None
+            )
             survey.status = SURVEY_CANCELLED
             survey.captain_status = SURVEY_CANCELLED
             survey.captain_status_updated_at = stamp
-            survey.captain_status_reason = None
+            survey.captain_status_reason = reschedule_reason
             # Left as they are on purpose - the portal's cancel keeps the row
             # visible (routes/captain.py:2099-2105).
-            _sync_assignment_to_cancelled(survey, stamp)
+            _sync_assignment_to_cancelled(survey, stamp, reschedule_reason)
 
         db.session.commit()
 
@@ -3288,7 +3292,7 @@ def expire_rescheduled_surveys(now=None, dry_run=False):
         return {"ran": False, "error": f"{type(exc).__name__}: {exc}"[:300]}
 
 
-def _sync_assignment_to_cancelled(survey, stamp):
+def _sync_assignment_to_cancelled(survey, stamp, reason):
     """
     Move the survey's assignment into the same cancelled state.
 
@@ -3298,7 +3302,8 @@ def _sync_assignment_to_cancelled(survey, stamp):
     assignment first.
 
     Kept next to ``expire_rescheduled_surveys`` because the two must agree; it
-    writes the same four fields the portal's cancel writes.
+    writes the cancelled status and timestamp and preserves a reschedule reason
+    on surveys that were rescheduled before expiry.
     """
     from models.db_models import SurveyAssignment
     from extensions import db
@@ -3331,7 +3336,7 @@ def _sync_assignment_to_cancelled(survey, stamp):
         assignment.missed_reason = None
 
     assignment.captain_status = "cancelled"
-    assignment.captain_status_reason = None
+    assignment.captain_status_reason = reason
     assignment.captain_status_updated_at = stamp
     return assignment
 

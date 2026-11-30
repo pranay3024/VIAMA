@@ -189,8 +189,23 @@ Survey Schedule: This Week (As per Planned Schedule)</p>
 """
 
 
-def send_cancellation_thread_email(survey):
-    """Reply in the reschedule thread when the survey is cancelled at week end.
+def _thread_reasons(survey):
+    """Every reason the captain gave while the survey was rescheduled, oldest first."""
+    return [
+        row.reason
+        for row in RescheduleReason.query.filter_by(survey_id=survey.id)
+        .order_by(RescheduleReason.created_at.asc(), RescheduleReason.id.asc())
+        .all()
+        if (row.reason or "").strip()
+    ]
+
+
+def send_cancellation_thread_email(survey, reasons=None):
+    """Reply in the reschedule thread with the cancellation.
+
+    ``reasons`` is the cancellation reason when the captain gave one on cancel.
+    When it is None (the Sunday 23:30 auto-cancel, which has no reason of its
+    own) the reasons from the reschedule thread are listed instead.
 
     Like the reschedule replies, this never starts a new mail: without a known
     thread it sends nothing. Returns the thread's message id, or None.
@@ -200,13 +215,10 @@ def send_cancellation_thread_email(survey):
         log.info("survey %s has no known reschedule thread; no cancellation mail", survey.id)
         return None
 
-    reasons = [
-        row.reason
-        for row in RescheduleReason.query.filter_by(survey_id=survey.id)
-        .order_by(RescheduleReason.created_at.asc(), RescheduleReason.id.asc())
-        .all()
-        if (row.reason or "").strip()
-    ]
+    if reasons is None:
+        reasons = _thread_reasons(survey)
+    else:
+        reasons = [r.strip() for r in reasons if (r or "").strip()]
     cancelled_on = ist_date(survey.captain_status_updated_at)
     reply_all_microsoft_graph(
         DEFAULT_MAILBOX,
@@ -216,10 +228,10 @@ def send_cancellation_thread_email(survey):
     return thread_id
 
 
-def send_cancellation_thread_email_safely(survey):
+def send_cancellation_thread_email_safely(survey, reasons=None):
     """Same as send_cancellation_thread_email, but a failure is logged, never raised."""
     try:
-        return send_cancellation_thread_email(survey)
+        return send_cancellation_thread_email(survey, reasons)
     except Exception:
         log.exception("cancellation thread email failed for survey %s", getattr(survey, "id", None))
         return None

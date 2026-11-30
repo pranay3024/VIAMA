@@ -286,6 +286,9 @@ class Survey(db.Model):
     # Graph id of the reschedule mail this survey's thread started with; later
     # reschedules reply to it instead of starting a new mail.
     reschedule_thread_message_id = db.Column(db.String(255), nullable=True)
+    # When the cancellation reply went into the reschedule thread. Null while it is
+    # still waiting for the Sunday 23:30 sweep.
+    cancellation_email_sent_at = db.Column(db.DateTime, nullable=True)
     defect_report_email_message_id = db.Column(db.String(255), nullable=True)
     # When the defect-report XLSX was first seen in the RoadVision inventory.
     defect_report_received_at = db.Column(db.DateTime, nullable=True)

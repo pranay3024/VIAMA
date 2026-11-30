@@ -3241,14 +3241,17 @@ def expire_rescheduled_surveys(now=None, dry_run=False):
             result["survey_ids"] = [s.id for s, _ in overdue]
             return result
 
-        if not overdue:
+        # Portal cancellations still waiting for their reply (read-only check).
+        if not overdue and not _pending_cancellation_mails(now_ist):
             result["ran"] = False
             result["cancelled_count"] = 0
+            result["cancellation_mail_count"] = 0
             return result
 
         if not _job_lock("viama_rescheduled_expiry"):
             result["ran"] = False
             result["cancelled_count"] = 0
+            result["cancellation_mail_count"] = 0
             result["reason"] = "another expiry sweep is already in progress"
             return result
 
@@ -3263,22 +3266,31 @@ def expire_rescheduled_surveys(now=None, dry_run=False):
             survey.captain_status = SURVEY_CANCELLED
             survey.captain_status_updated_at = stamp
             survey.captain_status_reason = reschedule_reason
+            # Auto-cancels are mailed once in the loop below, with the reasons
+            # from their reschedule thread. Marked here so the pending pass skips them.
+            survey.cancellation_email_sent_at = stamp
             # Left as they are on purpose - the portal's cancel keeps the row
             # visible (routes/captain.py:2099-2105).
             _sync_assignment_to_cancelled(survey, stamp, reschedule_reason)
 
         db.session.commit()
 
-        # Cancelled surveys that were rescheduled get the cancellation reply in
-        # their reschedule thread. Sent after the commit, so a failed mail cannot
-        # undo the cancellation.
-        from utils.reschedule_email import send_cancellation_thread_email_safely
+        # Every cancellation reply goes out here, after the commit, so a failed
+        # mail cannot undo a cancellation.
+        mail_count = 0
 
+        # 1. Auto-cancelled (no cancel reason): reasons from the reschedule thread.
         for survey, _deadline in overdue:
-            send_cancellation_thread_email_safely(survey)
+            mail_count += _send_cancellation_mail(survey, None)
+
+        # 2. Cancelled from the portal with a reason and still waiting: that reason.
+        for survey in _pending_cancellation_mails(now_ist):
+            reason = (survey.captain_status_reason or "").strip()
+            mail_count += _send_cancellation_mail(survey, [reason] if reason else None)
 
         result["ran"] = True
         result["cancelled_count"] = len(overdue)
+        result["cancellation_mail_count"] = mail_count
         result["survey_ids"] = [s.id for s, _ in overdue]
         return result
 
@@ -3290,6 +3302,61 @@ def expire_rescheduled_surveys(now=None, dry_run=False):
         db.session.rollback()
         log.warning("rescheduled expiry sweep failed: %s", exc, exc_info=True)
         return {"ran": False, "error": f"{type(exc).__name__}: {exc}"[:300]}
+
+
+def _pending_cancellation_mails(now_ist):
+    """
+    Cancelled surveys whose cancellation reply is due but not yet sent.
+
+    Covers the portal cancels (the captain's reason) that were rescheduled
+    first, so they have a reschedule thread. A survey is due once its own
+    week's Sunday 23:30 has passed; the 7-day window stops a long-ago
+    cancellation that was never mailed from being sent now.
+    """
+    from datetime import timedelta
+
+    from core.config import SURVEY_CANCELLED, rescheduled_expiry_deadline
+    from models.db_models import Survey
+    from utils.reschedule_email import UNKNOWN_THREAD
+
+    rows = (
+        Survey.query.filter(
+            Survey.status == SURVEY_CANCELLED,
+            Survey.cancellation_email_sent_at.is_(None),
+            Survey.reschedule_thread_message_id.isnot(None),
+            Survey.reschedule_thread_message_id != UNKNOWN_THREAD,
+        )
+        .order_by(Survey.id.asc())
+        .limit(RESCHEDULED_EXPIRY_SCAN_LIMIT)
+        .all()
+    )
+
+    due = []
+    for survey in rows:
+        anchor = _survey_expiry_anchor_ist(survey)
+        if anchor is None:
+            continue
+        deadline = rescheduled_expiry_deadline(anchor)
+        if now_ist - timedelta(days=7) < deadline <= now_ist:
+            due.append(survey)
+    return due
+
+
+def _send_cancellation_mail(survey, reasons):
+    """
+    Send one cancellation reply and record it. Returns 1 if it went out, else 0.
+
+    ``reasons=None`` lists the reschedule-thread reasons. A failed send leaves
+    ``cancellation_email_sent_at`` empty so the next sweep retries it.
+    """
+    from extensions import db
+    from utils.reschedule_email import send_cancellation_thread_email_safely
+
+    if not send_cancellation_thread_email_safely(survey, reasons=reasons):
+        return 0
+    survey.cancellation_email_sent_at = utc_now()
+    db.session.commit()
+    return 1
 
 
 def _sync_assignment_to_cancelled(survey, stamp, reason):

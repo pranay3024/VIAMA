@@ -2368,6 +2368,10 @@ def mark_cancelled(assignment_id):
         True
     )
 
+    # Waiting for the Sunday 23:30 sweep to send the cancellation reply
+    # in the reschedule thread (core/engine.py expire_rescheduled_surveys).
+    existing_survey.cancellation_email_sent_at = None
+
 
     # =========================================================
     # SAVE

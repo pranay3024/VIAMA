@@ -60,6 +60,7 @@ background:{{ '#dcfce7' if category == 'success' else '#fee2e2' }};color:{{ '#16
 <th>State</th>
 <th>Status</th>
 <th>Reschedule</th>
+<th>Details</th>
 
 </tr>
 
@@ -106,6 +107,10 @@ class="reschedule-form">
 
 </form>
 
+</td>
+
+<td>
+<a href="{{ url_for('regional_bp.regional_missed_details', assignment_id=assignment.id) }}" class="view-btn">View</a>
 </td>
 
 </tr>

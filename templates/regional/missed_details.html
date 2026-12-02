@@ -1,0 +1,67 @@
+<link rel="stylesheet"
+href="{{ url_for('static',
+filename='css/admin.css') }}">
+
+<div class="top-navbar">
+
+<div class="nav-left">
+
+<img
+src="{{ url_for('static',
+filename='images/viama_logo.png') }}"
+class="logo-img">
+
+<div class="welcome-text">
+
+<h2>Missed Survey Details</h2>
+
+<p>
+UPC {{ assignment.upc_code or '-' }} &middot; {{ assignment.state or '-' }}
+</p>
+
+</div>
+
+</div>
+
+<a
+href="{{ url_for('regional_bp.regional_missed') }}"
+class="logout-btn">
+
+⬅ Missed Surveys
+
+</a>
+
+</div>
+
+<div class="dashboard-content">
+
+<div class="table-wrapper">
+
+<table class="survey-table">
+
+<tbody>
+
+<tr><th>Section</th><td>{{ assignment.section_no or '-' }}</td></tr>
+<tr><th>Stretch</th><td>{{ assignment.stretch_code or '-' }}</td></tr>
+<tr><th>UPC code</th><td>{{ assignment.upc_code or '-' }}</td></tr>
+<tr><th>NH number</th><td>{{ assignment.nh_number or '-' }}</td></tr>
+<tr><th>Section length (km)</th><td>{{ '%.2f'|format(assignment.section_length) if assignment.section_length else '-' }}</td></tr>
+<tr><th>Survey type</th><td>{{ assignment.survey_type or '-' }}</td></tr>
+<tr><th>Scheduled day</th><td>{{ assignment.survey_day or '-' }}</td></tr>
+<tr><th>Captain</th><td>{{ assignment.main_person or '-' }}</td></tr>
+<tr><th>Captain email</th><td>{{ assignment.captain_email or '-' }}</td></tr>
+<tr><th>State</th><td>{{ assignment.state or '-' }}</td></tr>
+<tr><th>RO</th><td>{{ assignment.ro or '-' }}</td></tr>
+<tr><th>PIU</th><td>{{ assignment.piu or '-' }}</td></tr>
+<tr><th>Status</th><td><span class="status-missed">🔴 Missed</span></td></tr>
+<tr><th>Missed reason</th><td>{{ assignment.missed_reason or '-' }}</td></tr>
+<tr><th>Captain status</th><td>{{ assignment.captain_status or '-' }}</td></tr>
+<tr><th>Captain reason</th><td>{{ assignment.captain_status_reason or '-' }}</td></tr>
+
+</tbody>
+
+</table>
+
+</div>
+
+</div>

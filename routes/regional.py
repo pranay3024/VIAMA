@@ -669,6 +669,30 @@ def regional_missed():
         missed_surveys=missed_surveys,
     )
 
+
+@regional_bp.route("/regional/missed/<int:assignment_id>/details")
+def regional_missed_details(assignment_id):
+    """Read-only details of one missed survey, limited to the manager's states."""
+
+    if session.get("role") != "regional_manager":
+        return redirect("/")
+
+    user = User.query.get(session["user_id"])
+
+    state_list = [
+        s.state
+        for s in RegionalManagerState.query.filter_by(manager_email=user.email).all()
+    ]
+
+    assignment = SurveyAssignment.query.get_or_404(assignment_id)
+    if assignment.state not in state_list:
+        return redirect("/regional/missed")
+
+    return render_template(
+        "regional/missed_details.html",
+        assignment=assignment,
+    )
+
 @regional_bp.route("/regional/schedules")
 def regional_schedules():
 

@@ -53,7 +53,7 @@ from google_drive import (
 )
 
 from utils.microsoft_graph_mail import (
-    DEFAULT_DRAFT_BCC,
+    DEFAULT_TEAM_CC,
     DEFAULT_DRAFT_TO,
     create_microsoft_graph_draft,
 )
@@ -327,6 +327,141 @@ def delayed_notepad():
         note.updated_at = datetime.utcnow()
     db.session.commit()
     return jsonify({"saved": True, "updated_at": note.updated_at.isoformat()})
+
+
+def _delayed_export_xlsx(rows, selected_week):
+    """
+    The delayed-surveys table as an Excel file: the same rows and the same cell text
+    the page shows, plus the captain, state, RO and PIU.
+    """
+    from io import BytesIO
+
+    from flask import current_app, send_file
+    from openpyxl import Workbook
+    from openpyxl.styles import Font
+
+    ist_filter = current_app.jinja_env.filters["ist"]
+
+    def stamp(value):
+        return value.strftime("%d/%m/%Y %I:%M %p") + " IST" if value else "-"
+
+    def date_only(value):
+        return value.strftime("%d/%m/%Y") if value else "-"
+
+    def approved_time(survey, approved, field):
+        if not approved:
+            return "-"
+        return stamp(getattr(survey, field, None))
+
+    headers = [
+        "S.No.",
+        "UPC Code",
+        "Stretch / Cycle",
+        "Section Length (km)",
+        "Bucket Video Upload Time",
+        "Video Upload Time",
+        "Survey End Date",
+        "Dates Approval",
+        "Dates Approved At",
+        "Survey Form Approved",
+        "Form Approved At",
+        "Survey Form Email",
+        "Original Defect Email Date (Gmail)",
+        "Working Days Delay",
+        "Match Status",
+        "Raw Excel Received",
+        "Defect Report Received",
+        "Defect Report Email Sent",
+        "Captain",
+        "State",
+        "RO",
+        "PIU",
+    ]
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = f"Delayed Week {selected_week}"
+    ws.append(headers)
+    for cell in ws[1]:
+        cell.font = Font(bold=True)
+
+    for number, s in enumerate(rows, start=1):
+        if s.raw_video_email_sent_at:
+            form_email = f"Sent {stamp(getattr(s, 'display_raw_video_email_sent_at', None))}"
+        elif s.survey_dates_approved and s.survey_form_approved:
+            form_email = "Ready to retry"
+        elif s.survey_dates_approved:
+            form_email = "Waiting for form approval"
+        elif s.survey_form_approved:
+            form_email = "Waiting for dates approval"
+        else:
+            form_email = "Waiting for approvals"
+
+        if s.raw_video_excel_file:
+            raw_received = "YES (View)"
+        elif s.raw_video_api_received:
+            raw_received = "YES (RoadVision)"
+        elif s.raw_video_api_unknown:
+            raw_received = "Unknown (RoadVision unreachable)"
+        else:
+            raw_received = "NO"
+        if s.raw_video_api_received and getattr(s, "display_raw_video_received_at", None):
+            raw_received += f" {stamp(s.display_raw_video_received_at)}"
+
+        if s.defect_report_api_received:
+            defect_received = "YES"
+            if getattr(s, "display_defect_report_received_at", None):
+                defect_received += f" {stamp(s.display_defect_report_received_at)}"
+        elif not s.raw_video_email_sent_at:
+            defect_received = "Waiting for raw email"
+        else:
+            defect_received = "NO"
+
+        if s.defect_report_email_sent_at:
+            defect_email = f"Sent {stamp(getattr(s, 'display_defect_report_email_sent_at', None))}"
+        elif s.raw_video_email_sent_at and s.defect_report_api_received:
+            defect_email = "Ready to send"
+        elif s.raw_video_email_sent_at:
+            defect_email = "Waiting for report"
+        else:
+            defect_email = "Waiting for raw email"
+        if s.defect_deadline and not s.defect_report_email_sent_at:
+            defect_email += f" (Last day {date_only(s.defect_deadline)})"
+
+        ws.append([
+            number,
+            s.upc_code or "-",
+            f"{s.section_no}_Cycle{s.cycle_no}",
+            round(s.section_length, 2) if s.section_length else "-",
+            stamp(getattr(s, "display_video_upload_time", None)),
+            stamp(getattr(s, "display_captain_video_upload_time", None)),
+            date_only(s.extracted_survey_end_date),
+            "YES" if s.survey_dates_approved else "NO",
+            approved_time(s, s.survey_dates_approved, "display_survey_dates_approved_at"),
+            "YES" if s.survey_form_approved else "NO",
+            approved_time(s, s.survey_form_approved, "display_survey_form_approved_at"),
+            form_email,
+            ist_filter(s.defect_report_sent_at, "%d/%m/%Y") if s.defect_report_sent_at else "-",
+            s.defect_report_delay_days if s.defect_report_delay_days is not None else "-",
+            s.defect_report_match_status or "-",
+            raw_received,
+            defect_received,
+            defect_email,
+            s.captain_name or "-",
+            s.state or "-",
+            s.ro or "-",
+            s.piu or "-",
+        ])
+
+    output = BytesIO()
+    wb.save(output)
+    output.seek(0)
+    return send_file(
+        output,
+        as_attachment=True,
+        download_name=f"Delayed_Surveys_Week_{selected_week}.xlsx",
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
 
 
 @admin_bp.route("/admin/delayed-surveys", methods=["GET", "POST"])
@@ -912,6 +1047,9 @@ def delayed_surveys():
     # ============================================================
     # Render page
     # ============================================================
+
+    if request.args.get("export") == "xlsx":
+        return _delayed_export_xlsx(delayed, selected_week)
 
     template = (
         "aftab/delayed_surveys.html"
@@ -3757,8 +3895,8 @@ def email_draft(email_type):
                 attachment_bytes=attachment_bytes,
                 attachment_filename=attachment_name,
                 from_email="projects9@adorpower.com",
-                cc_emails=cc_email,
-                bcc_emails=DEFAULT_DRAFT_BCC,
+                cc_emails=", ".join(a for a in [cc_email, *DEFAULT_TEAM_CC] if a),
+                bcc_emails=None,
             )
         except Exception as exc:
             if is_missed:

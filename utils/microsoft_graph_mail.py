@@ -21,10 +21,10 @@ DEFAULT_MAILBOX = "projects9@adorpower.com"
 #: the old Gmail draft used, so the mail itself does not change - only the
 #: mailbox that stores the draft.
 DEFAULT_DRAFT_TO = ("dashcamzone5@nhai.org", "dashcamcell@nhai.org")
-DEFAULT_DRAFT_BCC = ("teamleaderador@gmail.com",)
+DEFAULT_TEAM_CC = ("teamleaderador@gmail.com",)
 
-#: State team inbox, copied on every automated mail for a stretch in that state.
-STATE_BCC = {
+#: State team inbox, copied (CC) on the automated mails for a stretch in that state.
+STATE_CC = {
     "UTTAR PRADESH": "dashcamup@gmail.com",
     "JHARKHAND": "dashcamup@gmail.com",
     "ODISHA": "dashcamodisha@gmail.com",
@@ -35,9 +35,9 @@ STATE_BCC = {
 }
 
 
-def state_bcc(state):
+def state_cc(state):
     """The state team inbox for a survey's state, as a tuple (empty if none)."""
-    address = STATE_BCC.get((state or "").strip().upper())
+    address = STATE_CC.get((state or "").strip().upper())
     return (address,) if address else ()
 
 
@@ -130,7 +130,7 @@ def create_microsoft_graph_draft(
     if cc_recipients:
         message["ccRecipients"] = cc_recipients
 
-    bcc_recipients = _graph_recipients(bcc_emails or DEFAULT_DRAFT_BCC)
+    bcc_recipients = _graph_recipients(bcc_emails or ())
     if bcc_recipients:
         message["bccRecipients"] = bcc_recipients
 

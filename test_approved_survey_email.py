@@ -527,10 +527,8 @@ class ApprovedSurveyEmailTests(unittest.TestCase):
             [r["emailAddress"]["address"] for r in message["ccRecipients"]],
             ["ro@example.com", "piu@example.com"],
         )
-        self.assertEqual(
-            [r["emailAddress"]["address"] for r in message["bccRecipients"]],
-            ["teamleaderador@gmail.com"],
-        )
+        # No BCC by default any more: the team leader is added to CC by the caller.
+        self.assertNotIn("bccRecipients", message)
         self.assertEqual(message["attachments"][0]["name"], "raw.xlsx")
 
     def test_graph_403_includes_server_error_details(self):

@@ -222,6 +222,10 @@
             {% endfor %}
         {% endwith %}
 
+        <div style="margin:10px 0;">
+            <a class="search-btn" href="{{ url_for(request.endpoint, **dict(request.args, export='xlsx')) }}" style="text-decoration:none;display:inline-block;">Export to Excel</a>
+        </div>
+
         <div class="table-wrapper">
             <table class="survey-table">
                 <thead>

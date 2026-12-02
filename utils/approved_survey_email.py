@@ -11,7 +11,7 @@ from google_drive import download_file_from_drive, get_cc_email
 from models.db_models import Survey
 from utils.email_templates import build_email_body, build_subject
 from utils.microsoft_graph_mail import (
-    DEFAULT_DRAFT_BCC,
+    DEFAULT_TEAM_CC,
     DEFAULT_DRAFT_TO,
     send_microsoft_graph_email,
 )
@@ -136,8 +136,8 @@ def send_approved_survey_email(survey_id, inventory=None):
         claimed = True
         message_id = send_microsoft_graph_email(
             to_email=TO_EMAIL,
-            cc_emails=get_cc_email(survey.ro),
-            bcc_emails=DEFAULT_DRAFT_BCC,
+            cc_emails=", ".join(a for a in [get_cc_email(survey.ro), *DEFAULT_TEAM_CC] if a),
+            bcc_emails=None,
             from_email=FROM_EMAIL,
             subject=subject,
             html_body=html_body,

@@ -87,4 +87,4 @@ google-genai
 holidays>=0.40,<1
 
 pypdf==7.2.0
-reportlab==5.1.2
+reportlab==4.5.1

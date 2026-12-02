@@ -3241,7 +3241,7 @@ def expire_rescheduled_surveys(now=None, dry_run=False):
             result["survey_ids"] = [s.id for s, _ in overdue]
             return result
 
-        # Portal cancellations still waiting for their reply (read-only check).
+        # Portal cancellations still waiting for their thread reply (read-only check).
         if not overdue and not _pending_cancellation_mails(now_ist):
             result["ran"] = False
             result["cancelled_count"] = 0
@@ -3255,13 +3255,15 @@ def expire_rescheduled_surveys(now=None, dry_run=False):
             result["reason"] = "another expiry sweep is already in progress"
             return result
 
+        from utils.reschedule_email import send_cancellation_thread_email_safely
+
         stamp = utc_now()
         cancelled_ids = []
         mail_count = 0
 
-        # 1. Auto-cancel each overdue survey, then mail it with the reasons from
-        #    its reschedule thread. Each row is re-checked under its own lock, so
-        #    a second sweep that started from the same stale list skips it.
+        # 1. Auto-cancel each overdue survey, then reply in its reschedule thread
+        #    with the thread's reasons. Each row is re-checked under its own lock,
+        #    so a second sweep that started from the same stale list skips it.
         for survey, _deadline in overdue:
             row = _cancel_overdue_row(survey.id, stamp)
             if row is None:
@@ -3270,8 +3272,8 @@ def expire_rescheduled_surveys(now=None, dry_run=False):
             if send_cancellation_thread_email_safely(row, reasons=None):
                 mail_count += 1
 
-        # 2. Cancelled from the portal with a reason and still waiting: mail it
-        #    with that reason. Each send claims its row first.
+        # 2. Cancelled from the portal with a reason and still waiting: reply in
+        #    the thread with that reason. Each send claims its row first.
         for survey in _pending_cancellation_mails(now_ist):
             mail_count += _send_claimed_cancellation(survey.id)
 
@@ -3293,12 +3295,11 @@ def expire_rescheduled_surveys(now=None, dry_run=False):
 
 def _pending_cancellation_mails(now_ist):
     """
-    Cancelled surveys whose cancellation reply is due but not yet sent.
+    Cancelled surveys whose thread reply is due but not yet sent.
 
-    Covers the portal cancels (the captain's reason) that were rescheduled
-    first, so they have a reschedule thread. A survey is due once its own
-    week's Sunday 23:30 has passed; the 7-day window stops a long-ago
-    cancellation that was never mailed from being sent now.
+    Only surveys with a known reschedule thread: the reply goes into that thread.
+    A survey is due once its own week's Sunday 23:30 has passed; the 7-day window
+    stops a long-ago cancellation that was never mailed from being sent now.
     """
     from datetime import timedelta
 
@@ -3310,6 +3311,8 @@ def _pending_cancellation_mails(now_ist):
         Survey.query.filter(
             Survey.status == SURVEY_CANCELLED,
             Survey.cancellation_email_sent_at.is_(None),
+            Survey.reschedule_thread_message_id.isnot(None),
+            Survey.reschedule_thread_message_id != UNKNOWN_THREAD,
         )
         .order_by(Survey.id.asc())
         .limit(RESCHEDULED_EXPIRY_SCAN_LIMIT)
@@ -3318,9 +3321,6 @@ def _pending_cancellation_mails(now_ist):
 
     due = []
     for survey in rows:
-        # A thread with an unknown id would start a second mail; skip it.
-        if survey.reschedule_thread_message_id == UNKNOWN_THREAD:
-            continue
         anchor = _survey_expiry_anchor_ist(survey)
         if anchor is None:
             continue
@@ -3362,7 +3362,7 @@ def _cancel_overdue_row(survey_id, stamp):
 
 def _send_claimed_cancellation(survey_id):
     """
-    Send the cancellation reply for one portal cancel, claiming the row first.
+    Send the thread reply for one portal cancel, claiming the row first.
 
     The claim (cancellation_email_sent_at set, committed under the row lock)
     stops a second sweep from sending the same reply. If the send fails the
@@ -3371,7 +3371,7 @@ def _send_claimed_cancellation(survey_id):
     from extensions import db
     from models.db_models import Survey
     from core.config import SURVEY_CANCELLED
-    from utils.reschedule_email import send_cancellation_mail_safely
+    from utils.reschedule_email import send_cancellation_thread_email_safely
 
     row = Survey.query.filter_by(id=survey_id).with_for_update().first()
     if (
@@ -3382,16 +3382,11 @@ def _send_claimed_cancellation(survey_id):
         db.session.rollback()
         return 0
 
-    # Nothing to say: no reason given and no thread to list reasons from.
     reason = (row.captain_status_reason or "").strip()
-    if not reason and not row.reschedule_thread_message_id:
-        db.session.rollback()
-        return 0
-
     row.cancellation_email_sent_at = utc_now()
     db.session.commit()
 
-    if send_cancellation_mail_safely(row, [reason] if reason else None):
+    if send_cancellation_thread_email_safely(row, reasons=[reason] if reason else None):
         return 1
     row.cancellation_email_sent_at = None
     db.session.commit()

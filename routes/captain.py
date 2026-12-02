@@ -2372,7 +2372,6 @@ def mark_cancelled(assignment_id):
     # in the reschedule thread (core/engine.py expire_rescheduled_surveys).
     existing_survey.cancellation_email_sent_at = None
 
-
     # =========================================================
     # SAVE
     # =========================================================

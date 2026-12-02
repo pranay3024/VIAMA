@@ -74,18 +74,6 @@ def _in_current_week(value):
     return monday <= value.date() < monday + timedelta(days=7)
 
 
-def _first_mail_recipients(survey):
-    """To, CC and BCC for a survey's first mail (reschedule or direct cancellation)."""
-    test_to = (os.getenv("RESCHEDULE_TEST_TO") or "").strip()
-    if test_to:
-        return test_to, None, None
-    piu_email = PIU_EMAIL_MAPPING.get((survey.piu or "").strip(), "")
-    to_email = ", ".join([*DEFAULT_DRAFT_TO, piu_email] if piu_email else DEFAULT_DRAFT_TO)
-    cc_email = get_cc_email(survey.ro) or None
-    bcc_email = [*DEFAULT_DRAFT_BCC, *state_bcc(survey.state)] or None
-    return to_email, cc_email, bcc_email
-
-
 def send_reschedule_email(survey):
     """Send the first notice, or reply in its thread. Returns the thread's message id.
 
@@ -107,7 +95,14 @@ def send_reschedule_email(survey):
         reply_all_microsoft_graph(DEFAULT_MAILBOX, thread_id, build_body(survey))
         return thread_id
 
-    to_email, cc_email, bcc_email = _first_mail_recipients(survey)
+    test_to = (os.getenv("RESCHEDULE_TEST_TO") or "").strip()
+    if test_to:
+        to_email, cc_email, bcc_email = test_to, None, None
+    else:
+        piu_email = PIU_EMAIL_MAPPING.get((survey.piu or "").strip(), "")
+        to_email = ", ".join([*DEFAULT_DRAFT_TO, piu_email] if piu_email else DEFAULT_DRAFT_TO)
+        cc_email = get_cc_email(survey.ro) or None
+        bcc_email = [*DEFAULT_DRAFT_BCC, *state_bcc(survey.state)] or None
 
     subject = build_subject(survey)
     send_microsoft_graph_email(
@@ -205,6 +200,10 @@ def _thread_reasons(survey):
     ]
 
 
+def build_cancellation_subject(survey):
+    return f"Cancellation of Survey – UPC: {survey.upc_code}"
+
+
 def send_cancellation_thread_email(survey, reasons=None):
     """Reply in the reschedule thread with the cancellation.
 
@@ -212,8 +211,8 @@ def send_cancellation_thread_email(survey, reasons=None):
     When it is None (the Sunday 23:30 auto-cancel, which has no reason of its
     own) the reasons from the reschedule thread are listed instead.
 
-    Like the reschedule replies, this never starts a new mail: without a known
-    thread it sends nothing. Returns the thread's message id, or None.
+    Never starts a new mail: without a known thread it sends nothing. Returns the
+    thread's message id, or None.
     """
     thread_id = survey.reschedule_thread_message_id
     if not thread_id or thread_id == UNKNOWN_THREAD:
@@ -233,53 +232,6 @@ def send_cancellation_thread_email(survey, reasons=None):
     return thread_id
 
 
-def build_cancellation_subject(survey):
-    return f"Cancellation of Survey – UPC: {survey.upc_code}"
-
-
-def send_direct_cancellation_email(survey, reasons):
-    """A survey cancelled without a reschedule: its first mail, with the cancel reason(s)."""
-    to_email, cc_email, bcc_email = _first_mail_recipients(survey)
-    subject = build_cancellation_subject(survey)
-    send_microsoft_graph_email(
-        to_email=to_email,
-        cc_emails=cc_email,
-        bcc_emails=bcc_email,
-        from_email=DEFAULT_MAILBOX,
-        subject=subject,
-        html_body=build_cancellation_body(
-            survey, [r.strip() for r in reasons if (r or "").strip()],
-            ist_date(survey.captain_status_updated_at),
-        ),
-        attachment_bytes=None,
-        attachment_filename=None,
-    )
-    return find_sent_message_id(DEFAULT_MAILBOX, subject) or UNKNOWN_THREAD
-
-
-def send_cancellation_mail_safely(survey, reasons):
-    """
-    The one cancellation mail for a survey, never raising.
-
-    Replies in the reschedule thread when there is one (the reasons go in that
-    reply). Without a thread, a cancellation with a reason starts a new mail.
-    Returns a truthy id when sent, else None.
-    """
-    thread_id = survey.reschedule_thread_message_id
-    if thread_id == UNKNOWN_THREAD:
-        log.warning("survey %s has a reschedule thread whose id is unknown; no cancellation mail", survey.id)
-        return None
-    try:
-        if thread_id:
-            return send_cancellation_thread_email(survey, reasons)
-        if not any((r or "").strip() for r in (reasons or [])):
-            return None
-        return send_direct_cancellation_email(survey, reasons)
-    except Exception:
-        log.exception("cancellation email failed for survey %s", getattr(survey, "id", None))
-        return None
-
-
 def send_cancellation_thread_email_safely(survey, reasons=None):
     """Same as send_cancellation_thread_email, but a failure is logged, never raised."""
     try:
@@ -287,4 +239,3 @@ def send_cancellation_thread_email_safely(survey, reasons=None):
     except Exception:
         log.exception("cancellation thread email failed for survey %s", getattr(survey, "id", None))
         return None
-

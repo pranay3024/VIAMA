@@ -270,8 +270,43 @@ def reply_all_microsoft_graph(from_email, message_id, html_body):
         )
 
 
-def find_sent_message_id(from_email, subject):
-    """Id of the newest sent mail with this subject, or None if it can't be read."""
+def _parse_graph_utc(value):
+    """Graph's sentDateTime ("2026-12-03T05:25:00Z") as a naive UTC datetime, or None."""
+    if not value:
+        return None
+    try:
+        from datetime import datetime, timezone
+
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.astimezone(timezone.utc).replace(tzinfo=None)
+    except ValueError:
+        return None
+
+
+def get_sent_message_at(from_email, message_id):
+    """When a sent mail was sent, as a naive UTC datetime, or None if it can't be read."""
+    try:
+        access_token = _graph_access_token()
+        response = requests.get(
+            f"{GRAPH_ROOT}/users/{quote(from_email, safe='')}/messages/{quote(message_id, safe='')}",
+            headers={"Authorization": f"Bearer {access_token}"},
+            params={"$select": "id,sentDateTime"},
+            timeout=DRAFT_TIMEOUT_SECONDS,
+        )
+        _raise_for_service_error(response, "Microsoft Graph message")
+        return _parse_graph_utc(response.json().get("sentDateTime"))
+    except Exception:
+        return None
+
+
+def find_sent_message_id(from_email, subject, sent_after=None):
+    """Id of the newest sent mail with this subject, or None if it can't be read.
+
+    ``sent_after`` (naive UTC) limits the search to mails sent from that moment on,
+    so an older mail with the same subject is never returned as the new one.
+    """
     try:
         access_token = _graph_access_token()
         response = requests.get(
@@ -288,6 +323,11 @@ def find_sent_message_id(from_email, subject):
         )
         _raise_for_service_error(response, "Microsoft Graph sent items")
         items = response.json().get("value") or []
+        if sent_after is not None:
+            items = [
+                item for item in items
+                if (_parse_graph_utc(item.get("sentDateTime")) or sent_after) >= sent_after
+            ]
         newest = max(items, key=lambda item: item.get("sentDateTime") or "", default=None)
         return newest["id"] if newest else None
     except Exception:

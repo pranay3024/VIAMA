@@ -24,6 +24,7 @@ from utils.microsoft_graph_mail import (
     DEFAULT_DRAFT_TO,
     DEFAULT_MAILBOX,
     find_sent_message_id,
+    get_sent_message_at,
     reply_all_microsoft_graph,
     send_microsoft_graph_email,
     state_cc,
@@ -74,6 +75,27 @@ def _in_current_week(value):
     return monday <= value.date() < monday + timedelta(days=7)
 
 
+def _monday_of(value):
+    return value.date() - timedelta(days=value.weekday())
+
+
+def _thread_in_survey_week(thread_id, survey):
+    """Whether the thread's first mail was sent in the same project week as the survey.
+
+    The mail's own sent date is read from Microsoft Graph, so a stored thread id
+    from an earlier week never takes a reply, whatever row it was stored on. If
+    the date can't be read, the survey's own week decides instead.
+    """
+    if not survey.start_time:
+        return False
+    sent_utc = get_sent_message_at(DEFAULT_MAILBOX, thread_id)
+    if sent_utc is None:
+        return _in_current_week(survey.start_time)
+    # The DB holds IST wall-clock times; Graph gives UTC.
+    sent_ist = sent_utc + timedelta(hours=5, minutes=30)
+    return _monday_of(sent_ist) == _monday_of(survey.start_time)
+
+
 def send_reschedule_email(survey):
     """Send the first notice, or reply in its thread. Returns the thread's message id.
 
@@ -84,6 +106,13 @@ def send_reschedule_email(survey):
     # A thread only lives within its own week. In a new week the survey starts a
     # new mail, and that mail's id replaces the old one.
     if thread_id and not _in_current_week(survey.start_time):
+        thread_id = None
+    if thread_id and thread_id != UNKNOWN_THREAD and not _thread_in_survey_week(thread_id, survey):
+        log.warning(
+            "survey %s: stored reschedule thread %s is from another week; starting a new mail",
+            survey.id,
+            thread_id,
+        )
         thread_id = None
     if thread_id == UNKNOWN_THREAD:
         log.warning(
@@ -110,6 +139,7 @@ def send_reschedule_email(survey):
         bcc_email = None
 
     subject = build_subject(survey)
+    sent_after = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(minutes=2)
     send_microsoft_graph_email(
         to_email=to_email,
         cc_emails=cc_email,
@@ -120,7 +150,9 @@ def send_reschedule_email(survey):
         attachment_bytes=None,
         attachment_filename=None,
     )
-    return find_sent_message_id(DEFAULT_MAILBOX, subject) or UNKNOWN_THREAD
+    # Only a mail sent by this send counts; an older mail with the same subject
+    # (an earlier week's thread for the same UPC) must not become this row's thread.
+    return find_sent_message_id(DEFAULT_MAILBOX, subject, sent_after=sent_after) or UNKNOWN_THREAD
 
 
 def send_reschedule_email_safely(survey):
@@ -222,6 +254,15 @@ def send_cancellation_thread_email(survey, reasons=None):
     thread_id = survey.reschedule_thread_message_id
     if not thread_id or thread_id == UNKNOWN_THREAD:
         log.info("survey %s has no known reschedule thread; no cancellation mail", survey.id)
+        return None
+    if not _thread_in_survey_week(thread_id, survey):
+        # The thread belongs to another week; a reply there would break the rule
+        # that a later week's mail starts fresh. Nothing is sent for it.
+        log.warning(
+            "survey %s: reschedule thread %s is from another week; no cancellation reply",
+            survey.id,
+            thread_id,
+        )
         return None
 
     if reasons is None:

@@ -355,6 +355,8 @@ PIU_EMAIL_MAPPING = {
 
     "Kanpur": "knp@nhai.org",
 
+    "Kaziranga": "piukaziranga@nhai.org",
+
     "Keonjhar": "pdnhai.kjr@nhai.org",
 
     "Kharagpur": "kha@nhai.org",

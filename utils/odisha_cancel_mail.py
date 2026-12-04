@@ -21,12 +21,14 @@ import re
 from pathlib import Path
 
 from core.config import ist_date, ist_now, week_of, week_window
-from models.db_models import Survey
+from extensions import db
+from models.db_models import CancelledFormMail, Survey
 from utils.microsoft_graph_mail import DEFAULT_MAILBOX, send_microsoft_graph_email
 from utils.reschedule_email import (
     _thread_reasons,
     build_cancellation_body,
     build_cancellation_subject,
+    mail_recipients,
 )
 
 log = logging.getLogger(__name__)
@@ -44,10 +46,16 @@ TEAMS = {
         "folder": _ROOT / "aspizo_cancelled_forms",
         "states": ("UTTAR PRADESH", "JHARKHAND"),
     },
+    "krish": {
+        "label": "Krish",
+        "folder": _ROOT / "krish_cancelled_forms",
+        "states": ("WEST BENGAL", "ASSAM", "MEGHALAYA", "BIHAR"),
+    },
 }
 
 _UPC_PART = re.compile(r"^N(\d{5})(\d+)([A-Z]{2})$")
 _COPY_SUFFIX = re.compile(r"\s*\(\d+\)\s*$")
+_COPY_PREFIX = re.compile(r"^\s*copy of\s+", re.IGNORECASE)
 
 
 def previous_week_no(now=None):
@@ -67,7 +75,7 @@ def upc_parts(text):
     ``N_08062_01001_OR (1)`` all give ``{(8062, 1001, "OR")}``. A combined stretch
     gives one entry per part. Returns None if the text is not a UPC.
     """
-    text = _COPY_SUFFIX.sub("", (text or "").strip())
+    text = _COPY_SUFFIX.sub("", _COPY_PREFIX.sub("", (text or "").strip()))
     parts = set()
     for piece in re.split(r"\s*&\s*", text):
         cleaned = re.sub(r"[^A-Za-z0-9]", "", piece).upper()
@@ -137,22 +145,29 @@ def _reasons_for(survey):
     return [reason] if reason else _thread_reasons(survey)
 
 
-def run_week(team, week_no, test_to, dry_run=False):
+def run_week(team, week_no, test_to=None, dry_run=False):
     """
-    Send one team's cancellation mails for one week. Every mail goes to ``test_to``.
+    Send one team's cancellation mails for one week.
 
-    Returns a report: ``sent`` (UPC, form file), ``skipped`` (UPC, why), and
-    ``unused_forms`` (forms in the folder that no cancelled survey this week used).
-    The live recipient list is not wired in yet, so ``test_to`` is required.
+    ``test_to`` set: every mail goes there, with no CC (test mode).
+    ``test_to`` None: live recipients, the same To/CC as the reschedule mail.
+
+    A survey already mailed for this team and week (``CancelledFormMail``) is
+    skipped, so a re-run never sends the same mail twice.
+
+    Returns a report: ``sent`` (UPC, form file), ``skipped`` (UPC, why),
+    ``unused_forms`` (forms in the folder that no cancelled survey this week used),
+    and ``already_sent`` (UPC). A failed send is listed in ``skipped``.
     """
-    if not test_to:
-        raise ValueError("test_to is required: live recipients are not enabled yet")
     if team not in TEAMS:
         raise ValueError(f"unknown team {team!r}; choose one of {', '.join(TEAMS)}")
 
     config = TEAMS[team]
     folder = config["folder"]
-    report = {"team": team, "week": week_no, "sent": [], "skipped": [], "unused_forms": []}
+    report = {
+        "team": team, "week": week_no, "sent": [], "skipped": [],
+        "already_sent": [], "unused_forms": [],
+    }
     used = set()
 
     for survey in cancelled_rows_for_week(week_no, config["states"]):
@@ -171,19 +186,43 @@ def run_week(team, week_no, test_to, dry_run=False):
             report["sent"].append((upc, form.name))
             continue
 
-        subject = build_cancellation_subject(survey)
-        send_microsoft_graph_email(
-            to_email=test_to,
-            cc_emails=None,
-            bcc_emails=None,
-            from_email=DEFAULT_MAILBOX,
-            subject=subject,
-            html_body=build_cancellation_body(
-                survey, reasons, ist_date(survey.captain_status_updated_at)
-            ),
-            attachment_bytes=stamp_week_label(form, week_no),
-            attachment_filename=f"Cancelled_Form_Week_{week_no}_{form.stem}.pdf",
-        )
+        if CancelledFormMail.query.filter_by(
+            team=team, week_no=week_no, survey_id=survey.id
+        ).first():
+            report["already_sent"].append(upc)
+            continue
+
+        if test_to:
+            to_email, cc_email = test_to, None
+        else:
+            to_email, cc_email = mail_recipients(survey)
+
+        try:
+            send_microsoft_graph_email(
+                to_email=to_email,
+                cc_emails=cc_email,
+                bcc_emails=None,
+                from_email=DEFAULT_MAILBOX,
+                subject=build_cancellation_subject(survey),
+                html_body=build_cancellation_body(
+                    survey, reasons, ist_date(survey.captain_status_updated_at)
+                ),
+                attachment_bytes=stamp_week_label(form, week_no),
+                attachment_filename=f"Cancelled_Form_Week_{week_no}_{form.stem}.pdf",
+            )
+        except Exception as exc:
+            log.exception("cancelled-form mail failed for %s (%s)", upc, team)
+            report["skipped"].append((upc, f"send failed: {exc}"))
+            continue
+
+        db.session.add(CancelledFormMail(
+            team=team,
+            week_no=week_no,
+            survey_id=survey.id,
+            upc_code=upc,
+            sent_to=to_email,
+        ))
+        db.session.commit()
         report["sent"].append((upc, form.name))
 
     report["unused_forms"] = sorted(

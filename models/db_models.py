@@ -579,6 +579,23 @@ class MissedSurveyHistory(db.Model):
     )
 
 
+class CancelledFormMail(db.Model):
+    """One Wednesday cancelled-form mail sent for a survey. Stops a re-run resending it."""
+
+    __tablename__ = "cancelled_form_mails"
+    __table_args__ = (
+        db.UniqueConstraint("team", "week_no", "survey_id", name="uq_cancelled_form_mail"),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    team = db.Column(db.String(20), nullable=False)
+    week_no = db.Column(db.Integer, nullable=False)
+    survey_id = db.Column(db.Integer, db.ForeignKey("surveys.id"), nullable=False)
+    upc_code = db.Column(db.String(60), nullable=True)
+    sent_to = db.Column(db.Text, nullable=True)
+    sent_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+
+
 class RescheduleReason(db.Model):
     """Every reschedule a captain submits for a survey, with its reason and date."""
 

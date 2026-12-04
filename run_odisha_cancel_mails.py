@@ -1,12 +1,13 @@
-"""Send one team's cancellation mails for one week, to a test address only.
+"""Send one team's cancelled-form mails for one week.
 
 Usage (from the project folder):
 
-    python run_odisha_cancel_mails.py --team odisha --test-to mail.hunterrr@gmail.com
-    python run_odisha_cancel_mails.py --team aspizo --test-to mail.hunterrr@gmail.com --week 23
+    python run_odisha_cancel_mails.py --team krish --test-to mail.hunterrr@gmail.com
+    python run_odisha_cancel_mails.py --team aspizo --week 23            (live recipients)
     python run_odisha_cancel_mails.py --team aspizo --test-to mail.hunterrr@gmail.com --dry-run
 
-Without --week it uses the week that ended on the most recent Sunday.
+Without --test-to, mails go to the live recipients (the same To/CC as the reschedule
+mail). Without --week it uses the week that ended on the most recent Sunday.
 --dry-run lists what would be sent, skipped, and which forms went unused, and sends nothing.
 """
 
@@ -19,7 +20,7 @@ from utils.odisha_cancel_mail import TEAMS, previous_week_no, run_week
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--team", required=True, choices=sorted(TEAMS), help="which team's forms and surveys")
-    parser.add_argument("--test-to", required=True, help="every mail goes to this address only")
+    parser.add_argument("--test-to", help="send every mail here, with no CC (omit for live recipients)")
     parser.add_argument("--week", type=int, help="project week to send (default: previous week)")
     parser.add_argument("--dry-run", action="store_true", help="report only, send nothing")
     args = parser.parse_args()

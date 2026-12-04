@@ -96,6 +96,22 @@ def _thread_in_survey_week(thread_id, survey):
     return _monday_of(sent_ist) == _monday_of(survey.start_time)
 
 
+def mail_recipients(survey):
+    """Live (To, CC) for a survey's mail: the dashcam pair plus the PIU in To;
+    the RO, the state team inbox and the team leader in CC. No BCC.
+
+    Shared by the reschedule mail and the Wednesday cancelled-form mails.
+    """
+    piu_email = PIU_EMAIL_MAPPING.get((survey.piu or "").strip(), "")
+    to_email = ", ".join([*DEFAULT_DRAFT_TO, piu_email] if piu_email else DEFAULT_DRAFT_TO)
+    cc_email = ", ".join(
+        address
+        for address in [get_cc_email(survey.ro), *state_cc(survey.state), *DEFAULT_TEAM_CC]
+        if address
+    ) or None
+    return to_email, cc_email
+
+
 def send_reschedule_email(survey):
     """Send the first notice, or reply in its thread. Returns the thread's message id.
 
@@ -128,14 +144,7 @@ def send_reschedule_email(survey):
     if test_to:
         to_email, cc_email, bcc_email = test_to, None, None
     else:
-        piu_email = PIU_EMAIL_MAPPING.get((survey.piu or "").strip(), "")
-        to_email = ", ".join([*DEFAULT_DRAFT_TO, piu_email] if piu_email else DEFAULT_DRAFT_TO)
-        # RO, state team inbox and the team leader are all CC; no BCC.
-        cc_email = ", ".join(
-            address
-            for address in [get_cc_email(survey.ro), *state_cc(survey.state), *DEFAULT_TEAM_CC]
-            if address
-        ) or None
+        to_email, cc_email = mail_recipients(survey)
         bcc_email = None
 
     subject = build_subject(survey)

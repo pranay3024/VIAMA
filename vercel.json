@@ -33,6 +33,18 @@
     {
       "path": "/cron/approved-survey-emails",
       "schedule": "0 21 * * *"
+    },
+    {
+      "path": "/cron/cancelled-form-mails/odisha",
+      "schedule": "30 9 * * 3"
+    },
+    {
+      "path": "/cron/cancelled-form-mails/aspizo",
+      "schedule": "30 9 * * 3"
+    },
+    {
+      "path": "/cron/cancelled-form-mails/krish",
+      "schedule": "30 9 * * 3"
     }
   ]
 }

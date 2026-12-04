@@ -76,6 +76,49 @@ def _authorised():
     return session.get("role") == "admin"
 
 
+def _cancelled_form_mails_for(team):
+    """Wednesday 3pm: the previous week's cancelled-form mails for one team.
+
+    With ``CANCELLED_FORM_TEST_TO`` set, every mail goes to that address instead
+    of the live recipients.
+    """
+    if not _authorised():
+        return jsonify({"error": "forbidden"}), 403
+
+    from utils.odisha_cancel_mail import previous_week_no, run_week
+
+    week = previous_week_no()
+    if week is None:
+        return jsonify({"team": team, "note": "no previous week yet"}), 200
+
+    test_to = (os.getenv("CANCELLED_FORM_TEST_TO") or "").strip() or None
+    report = run_week(team, week, test_to=test_to)
+    return jsonify({
+        "team": team,
+        "week": week,
+        "mode": "test" if test_to else "live",
+        "sent": report["sent"],
+        "skipped": report["skipped"],
+        "already_sent": report["already_sent"],
+        "unused_forms": len(report["unused_forms"]),
+    }), 200
+
+
+@sync_bp.route("/cron/cancelled-form-mails/odisha")
+def cancelled_form_mails_odisha():
+    return _cancelled_form_mails_for("odisha")
+
+
+@sync_bp.route("/cron/cancelled-form-mails/aspizo")
+def cancelled_form_mails_aspizo():
+    return _cancelled_form_mails_for("aspizo")
+
+
+@sync_bp.route("/cron/cancelled-form-mails/krish")
+def cancelled_form_mails_krish():
+    return _cancelled_form_mails_for("krish")
+
+
 @sync_bp.route("/cron/video-count-sync")
 def video_count_sync():
     """Compare enlisted video counts against the GCP bucket and write remarks.

@@ -26,6 +26,11 @@
         @media (max-width: 600px) { .pending-forms-body { padding: 10px; } .pending-forms-table th, .pending-forms-table td { padding: 9px 7px; } }
     tr.fa-delayed td { background:#fee2e2 !important; color:#991b1b; font-weight:600; }
 tr.fa-no-form td { background:#fef9c3 !important; color:#713f12; }
+.advanced-filter .fa-toggle { display:inline-flex; align-items:center; gap:8px; height:42px; padding:0 14px; border:1px solid #ddd; border-radius:10px; background:#fff; font-size:14px; font-weight:600; box-sizing:border-box; white-space:nowrap; cursor:pointer; user-select:none; }
+.advanced-filter .fa-toggle input[type="checkbox"] { width:16px; height:16px; min-width:0; margin:0; padding:0; border:0; border-radius:3px; accent-color:#ff7a00; flex:0 0 auto; }
+.advanced-filter .fa-toggle.fa-toggle-pending { color:#b45309; }
+.advanced-filter .fa-toggle.fa-toggle-delayed { color:#dc2626; }
+.advanced-filter .fa-toggle:has(input:checked) { border-color:#ff7a00; background:#fff7ed; }
 </style>
 
 </head>
@@ -96,14 +101,14 @@ tr.fa-no-form td { background:#fef9c3 !important; color:#713f12; }
 
     <form method="GET" class="advanced-filter">
 
-        <label style="font-weight:bold;color:#b45309;">
+        <label class="fa-toggle fa-toggle-pending">
             <input type="checkbox" name="form_pending" value="1"
             {% if request.args.get("form_pending") == "1" %}checked{% endif %}
             onchange="this.form.submit()">
             Pending approval only
         </label>
 
-        <label style="font-weight:bold;color:#dc2626;">
+        <label class="fa-toggle fa-toggle-delayed">
             <input type="checkbox" name="delayed_only" value="1"
             {% if request.args.get("delayed_only") == "1" %}checked{% endif %}
             onchange="this.form.submit()">

@@ -993,7 +993,12 @@ def delayed_surveys():
             ]
             lines = [f"{s.section_no}_Cycle{s.cycle_no}" for s in rows]
         elif extract_kind == "dates_pending":
-            rows = [s for s in delayed if not s.survey_dates_approved]
+            # Only surveys whose form has been received; a row with no form yet
+            # has nothing to approve, so it is left out.
+            rows = [
+                s for s in delayed
+                if s.end_survey_pdf and not s.survey_dates_approved
+            ]
             lines = [f"{s.section_no}_Cycle{s.cycle_no}" for s in rows]
         elif extract_kind == "raw_no_form_email":
             rows = [

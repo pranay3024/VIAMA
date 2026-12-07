@@ -35,6 +35,10 @@
       "schedule": "0 21 * * *"
     },
     {
+      "path": "/cron/cancellation-mails",
+      "schedule": "0 18 * * 0"
+    },
+    {
       "path": "/cron/cancelled-form-mails/odisha",
       "schedule": "30 9 * * 3"
     },

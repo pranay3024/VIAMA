@@ -104,6 +104,21 @@ def _cancelled_form_mails_for(team):
     }), 200
 
 
+@sync_bp.route("/cron/cancellation-mails")
+def cancellation_mails():
+    """Sunday 23:30 IST: run the rescheduled-expiry sweep so the cancellation mails go.
+
+    Driven by Vercel Cron at 18:00 UTC on Sundays. Mails only go inside the
+    Sunday 23:30 window; outside it the sweep only changes statuses.
+    """
+    if not _authorised():
+        return jsonify({"error": "forbidden"}), 403
+
+    from core.engine import expire_rescheduled_surveys
+
+    return jsonify(expire_rescheduled_surveys()), 200
+
+
 @sync_bp.route("/cron/cancelled-form-mails/odisha")
 def cancelled_form_mails_odisha():
     return _cancelled_form_mails_for("odisha")

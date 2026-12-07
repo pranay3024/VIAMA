@@ -3241,11 +3241,17 @@ def expire_rescheduled_surveys(now=None, dry_run=False):
             result["survey_ids"] = [s.id for s, _ in overdue]
             return result
 
+        # Cancellation mails go out only in the Sunday 23:30 window. Outside it the
+        # sweep only changes statuses.
+        mails_due_now = _in_cancellation_mail_window(now_ist)
+
         # Portal cancellations still waiting for their thread reply (read-only check).
         if (
             not overdue
-            and not _pending_cancellation_mails(now_ist)
-            and not _pending_direct_cancellation_mails(now_ist)
+            and not (
+                mails_due_now
+                and (_pending_cancellation_mails(now_ist) or _pending_direct_cancellation_mails(now_ist))
+            )
         ):
             result["ran"] = False
             result["cancelled_count"] = 0
@@ -3259,37 +3265,30 @@ def expire_rescheduled_surveys(now=None, dry_run=False):
             result["reason"] = "another expiry sweep is already in progress"
             return result
 
-        from utils.reschedule_email import send_cancellation_thread_email_safely
-
         stamp = utc_now()
         cancelled_ids = []
         mail_count = 0
 
-        # 1. Auto-cancel each overdue survey, then reply in its reschedule thread
-        #    with the thread's reasons. Each row is re-checked under its own lock,
-        #    so a second sweep that started from the same stale list skips it.
+        # 1. Auto-cancel each overdue survey. Its mail is not sent here: it waits
+        #    for the Sunday 23:30 window below. Each row is re-checked under its own
+        #    lock, so a second sweep that started from the same stale list skips it.
         for survey, _deadline in overdue:
             row = _cancel_overdue_row(survey.id, stamp)
             if row is None:
                 continue
             cancelled_ids.append(row.id)
-            if send_cancellation_thread_email_safely(row, reasons=None):
-                mail_count += 1
-            else:
-                # No reply went out (no usable thread, another week's thread, or a
-                # Graph error). Release the mark so a retry can happen; rows with
-                # no usable thread are never picked up by the pending pass.
-                _release_cancellation_claim(row.id)
 
-        # 2. Cancelled from the portal with a reason and still waiting: reply in
-        #    the thread with that reason. Each send claims its row first.
-        for survey in _pending_cancellation_mails(now_ist):
-            mail_count += _send_claimed_cancellation(survey.id)
+        if mails_due_now:
+            # 2. Cancelled with a reschedule thread (auto or from the portal): reply
+            #    in the thread, or a new mail if the thread is from an earlier week.
+            #    Each send claims its row first.
+            for survey in _pending_cancellation_mails(now_ist):
+                mail_count += _send_claimed_cancellation(survey.id)
 
-        # 3. Cancelled from the portal with no reschedule at all: a first mail with
-        #    the cancel reason, as a new mail, at the same Sunday 23:30 deadline.
-        for survey in _pending_direct_cancellation_mails(now_ist):
-            mail_count += _send_claimed_cancellation(survey.id, direct=True)
+            # 3. Cancelled from the portal with no reschedule at all: a first mail
+            #    with the cancel reason, as a new mail.
+            for survey in _pending_direct_cancellation_mails(now_ist):
+                mail_count += _send_claimed_cancellation(survey.id, direct=True)
 
         result["ran"] = True
         result["cancelled_count"] = len(cancelled_ids)
@@ -3412,7 +3411,8 @@ def _cancel_overdue_row(survey_id, stamp):
     row.captain_status = SURVEY_CANCELLED
     row.captain_status_updated_at = stamp
     row.captain_status_reason = reschedule_reason
-    row.cancellation_email_sent_at = stamp
+    # Not marked as mailed: the mail goes at the Sunday 23:30 window.
+    row.cancellation_email_sent_at = None
     # Left as they are on purpose - the portal's cancel keeps the row
     # visible (routes/captain.py:2099-2105).
     _sync_assignment_to_cancelled(row, stamp, reschedule_reason)
@@ -3420,17 +3420,13 @@ def _cancel_overdue_row(survey_id, stamp):
     return row
 
 
-def _release_cancellation_claim(survey_id):
-    """Clear ``cancellation_email_sent_at`` on a row whose reply did not go out."""
-    from extensions import db
-    from models.db_models import Survey
+def _in_cancellation_mail_window(now_ist):
+    """Sunday 23:30 IST up to Monday 00:30 IST: the only time cancellation mails go."""
+    from datetime import time as clock
 
-    row = Survey.query.filter_by(id=survey_id).with_for_update().first()
-    if row is None or row.cancellation_email_sent_at is None:
-        db.session.rollback()
-        return
-    row.cancellation_email_sent_at = None
-    db.session.commit()
+    if now_ist.weekday() == 6 and now_ist.time() >= clock(23, 30):
+        return True
+    return now_ist.weekday() == 0 and now_ist.time() < clock(0, 30)
 
 
 def _send_claimed_cancellation(survey_id, direct=False):

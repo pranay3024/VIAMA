@@ -3421,12 +3421,10 @@ def _cancel_overdue_row(survey_id, stamp):
 
 
 def _in_cancellation_mail_window(now_ist):
-    """Sunday 23:30 IST up to Monday 00:30 IST: the only time cancellation mails go."""
+    """Sunday 23:30 IST to midnight: the only time cancellation mails go."""
     from datetime import time as clock
 
-    if now_ist.weekday() == 6 and now_ist.time() >= clock(23, 30):
-        return True
-    return now_ist.weekday() == 0 and now_ist.time() < clock(0, 30)
+    return now_ist.weekday() == 6 and now_ist.time() >= clock(23, 30)
 
 
 def _send_claimed_cancellation(survey_id, direct=False):

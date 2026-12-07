@@ -84,13 +84,40 @@ class RescheduleThreadTests(unittest.TestCase):
         self.send.assert_called_once()
         self.assertEqual(result, "NEW-ID")
 
-    def test_cancellation_with_earlier_week_thread_sends_nothing(self):
+    def test_cancellation_with_earlier_week_thread_starts_a_new_mail(self):
         self.sent_at.return_value = OLD_THREAD_UTC
-        result = re_mod.send_cancellation_thread_email(
-            make_survey("OLD-THREAD"), reasons=["reason"]
-        )
-        self.assertIsNone(result)
+        with mock.patch.object(
+            re_mod, "_thread_reasons", return_value=["first reason", "latest reason"]
+        ):
+            result = re_mod.send_cancellation_thread_email(make_survey("OLD-THREAD"), reasons=None)
+        self.assertTrue(result)
         self.reply.assert_not_called()
+        self.send.assert_called_once()
+        body = self.send.call_args.kwargs["html_body"]
+        self.assertIn("latest reason", body)
+        self.assertNotIn("first reason", body)
+
+    def test_auto_cancel_reply_lists_only_the_latest_reason(self):
+        self.sent_at.return_value = SAME_WEEK_THREAD_UTC
+        with mock.patch.object(
+            re_mod, "_thread_reasons", return_value=["first reason", "latest reason"]
+        ):
+            re_mod.send_cancellation_thread_email(make_survey("OLD-THREAD"), reasons=None)
+        body = self.reply.call_args.args[2]
+        self.assertIn("latest reason", body)
+        self.assertNotIn("first reason", body)
+
+    def test_direct_cancel_is_a_new_mail_with_its_reason(self):
+        survey = make_survey(None)
+        result = re_mod.send_direct_cancellation_email(survey, "Heavy rain")
+
+        self.assertTrue(result)
+        self.reply.assert_not_called()
+        kwargs = self.send.call_args.kwargs
+        self.assertEqual(kwargs["to_email"], "test@example.com")
+        self.assertIsNone(kwargs["cc_emails"])
+        self.assertIn(survey.upc_code, kwargs["subject"])
+        self.assertIn("Heavy rain", kwargs["html_body"])
 
     def test_cancellation_with_same_week_thread_replies(self):
         self.sent_at.return_value = SAME_WEEK_THREAD_UTC

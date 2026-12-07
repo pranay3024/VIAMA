@@ -255,36 +255,83 @@ def send_cancellation_thread_email(survey, reasons=None):
 
     ``reasons`` is the cancellation reason when the captain gave one on cancel.
     When it is None (the Sunday 23:30 auto-cancel, which has no reason of its
-    own) the reasons from the reschedule thread are listed instead.
+    own) only the latest reschedule reason is listed.
 
-    Never starts a new mail: without a known thread it sends nothing. Returns the
-    thread's message id, or None.
+    A reply goes into the reschedule thread only when that thread is from the
+    survey's own week. If the thread is from an earlier week, the cancellation
+    starts a new mail instead. A survey with no reschedule mail at all, or whose
+    thread id is unknown, gets nothing.
+
+    Returns the thread's message id for a reply, True for a new mail, or None.
     """
     thread_id = survey.reschedule_thread_message_id
     if not thread_id or thread_id == UNKNOWN_THREAD:
         log.info("survey %s has no known reschedule thread; no cancellation mail", survey.id)
         return None
-    if not _thread_in_survey_week(thread_id, survey):
-        # The thread belongs to another week; a reply there would break the rule
-        # that a later week's mail starts fresh. Nothing is sent for it.
-        log.warning(
-            "survey %s: reschedule thread %s is from another week; no cancellation reply",
-            survey.id,
-            thread_id,
-        )
-        return None
 
     if reasons is None:
-        reasons = _thread_reasons(survey)
+        # Only the latest reason the captain gave, not the whole reschedule history.
+        reasons = _thread_reasons(survey)[-1:]
     else:
         reasons = [r.strip() for r in reasons if (r or "").strip()]
     cancelled_on = ist_date(survey.captain_status_updated_at)
+
+    if not _thread_in_survey_week(thread_id, survey):
+        # Thread from an earlier week: a later week's mail starts a new one.
+        log.info(
+            "survey %s: reschedule thread %s is from another week; new cancellation mail",
+            survey.id,
+            thread_id,
+        )
+        return True if send_new_cancellation_mail(survey, reasons) else None
+
     reply_all_microsoft_graph(
         DEFAULT_MAILBOX,
         thread_id,
         build_cancellation_body(survey, reasons, cancelled_on),
     )
     return thread_id
+
+
+def send_new_cancellation_mail(survey, reasons):
+    """A cancellation as a new mail (not a reply), listing ``reasons``.
+
+    Same To/CC as the reschedule mail; ``RESCHEDULE_TEST_TO`` sends it to the test
+    address only.
+    """
+    test_to = (os.getenv("RESCHEDULE_TEST_TO") or "").strip()
+    if test_to:
+        to_email, cc_email = test_to, None
+    else:
+        to_email, cc_email = mail_recipients(survey)
+
+    send_microsoft_graph_email(
+        to_email=to_email,
+        cc_emails=cc_email,
+        bcc_emails=None,
+        from_email=DEFAULT_MAILBOX,
+        subject=build_cancellation_subject(survey),
+        html_body=build_cancellation_body(
+            survey, reasons, ist_date(survey.captain_status_updated_at)
+        ),
+        attachment_bytes=None,
+        attachment_filename=None,
+    )
+    return True
+
+
+def send_direct_cancellation_email(survey, reason):
+    """First mail for a survey the captain cancelled without any reschedule."""
+    return send_new_cancellation_mail(survey, [reason])
+
+
+def send_direct_cancellation_email_safely(survey, reason):
+    """Same as send_direct_cancellation_email, but a failure is logged and returns False."""
+    try:
+        return send_direct_cancellation_email(survey, reason)
+    except Exception:
+        log.exception("direct cancellation email failed for survey %s", getattr(survey, "id", None))
+        return False
 
 
 def send_cancellation_thread_email_safely(survey, reasons=None):

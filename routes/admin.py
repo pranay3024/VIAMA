@@ -992,6 +992,18 @@ def delayed_surveys():
                 and not s.defect_report_email_sent_at
             ]
             lines = [f"{s.section_no}_Cycle{s.cycle_no}" for s in rows]
+        elif extract_kind == "red_rows":
+            # The rows shown in red (defect deadline passed, or form received with no
+            # end date yet) whose defect report has not been sent.
+            rows = [
+                s for s in delayed
+                if (
+                    getattr(s, "defect_due_now", False)
+                    or (not s.extracted_survey_end_date and s.end_survey_pdf)
+                )
+                and not s.defect_report_email_sent_at
+            ]
+            lines = [f"{s.section_no}_Cycle{s.cycle_no}" for s in rows]
         elif extract_kind == "dates_pending":
             # Only surveys whose form has been received; a row with no form yet
             # has nothing to approve, so it is left out.

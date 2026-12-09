@@ -122,6 +122,7 @@
                     <button type="button" class="tb-btn extract-btn" data-url="{{ url_for('admin.delayed_surveys', **dict(request.args, extract='filtered', format='text')) }}">All filtered rows</button>
                     <button type="button" class="tb-btn extract-btn" data-header="1" data-url="{{ url_for('admin.delayed_surveys', **dict(request.args, extract='delay_over_1', format='text')) }}">Delay 1 day or more</button>
                     <button type="button" class="tb-btn extract-btn" data-url="{{ url_for('admin.delayed_surveys', **dict(request.args, extract='dates_pending', format='text')) }}">Dates approval pending</button>
+                    <button type="button" class="tb-btn extract-btn" data-url="{{ url_for('admin.delayed_surveys', **dict(request.args, extract='red_rows', format='text')) }}">Red, defect not sent (section_cycle)</button>
                     <button type="button" class="tb-btn extract-btn" data-url="{{ url_for('admin.delayed_surveys', **dict(request.args, extract='raw_no_form_email', format='text')) }}">Raw received, form email not sent</button>
                 </div>
                 <div class="tb-group-label">Email dates</div>

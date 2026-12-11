@@ -3024,6 +3024,11 @@ def reports():
             "week": week,
             "conducted": saved_plans.get(week).conducted if saved_plans.get(week) else 0,
             "scheduled": saved_plans.get(week).total_scheduled if saved_plans.get(week) and saved_plans.get(week).total_scheduled is not None else 0,
+            "cancelled": (
+                saved_plans[week].cancelled_count
+                if week in saved_plans and saved_plans[week].cancelled_count is not None
+                else cancelled_by_week.get(week, 0)
+            ),
         }
         for week in weeks
     ]

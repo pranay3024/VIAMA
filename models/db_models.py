@@ -489,6 +489,8 @@ class WeeklySurveyPlan(db.Model):
     conducted = db.Column(db.Integer, nullable=False, default=0)
     cancelled_count = db.Column(db.Integer, nullable=True)
     total_scheduled = db.Column(db.Integer, nullable=True)
+    # Set when someone saves a changed figure by hand. The automatic sync then leaves the row alone.
+    manual_override = db.Column(db.Boolean, nullable=False, default=False)
 
 
 class CancelledSurveyReport(db.Model):

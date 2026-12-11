@@ -173,6 +173,7 @@ def _ensure_weekly_survey_plan_schema():
         "ALTER TABLE weekly_survey_plans ADD COLUMN IF NOT EXISTS cancelled_count INTEGER",
         "ALTER TABLE weekly_survey_plans ADD COLUMN IF NOT EXISTS total_scheduled INTEGER",
         "UPDATE weekly_survey_plans SET total_scheduled = north_east + up_jh + odisha WHERE total_scheduled IS NULL",
+        "ALTER TABLE weekly_survey_plans ADD COLUMN IF NOT EXISTS manual_override BOOLEAN NOT NULL DEFAULT FALSE",
     )
     with db.engine.begin() as connection:
         for statement in statements:
@@ -2949,6 +2950,9 @@ def sync_weekly_plan(week_no):
             team_counts[column] += 1
 
     plan = WeeklySurveyPlan.query.filter_by(week_no=week_no).first()
+    if plan is not None and plan.manual_override:
+        # Someone typed these figures in; the automatic refresh does not touch them.
+        return plan
     if plan is None:
         plan = WeeklySurveyPlan(week_no=week_no)
         db.session.add(plan)
@@ -2995,7 +2999,6 @@ def reports():
         return redirect("/")
 
     _ensure_weekly_survey_plan_schema()
-    sync_recent_weeks()
 
     from datetime import datetime, timedelta
     project_start = datetime(2026, 6, 22)
@@ -3131,6 +3134,14 @@ def save_weekly_report():
                     db.session.delete(plan)
                 continue
 
+            previous = None if plan is None else (
+                plan.north_east,
+                plan.up_jh,
+                plan.odisha,
+                plan.conducted,
+                plan.cancelled_count,
+                plan.total_scheduled,
+            )
             if plan is None:
                 plan = WeeklySurveyPlan(week_no=week_no)
                 db.session.add(plan)
@@ -3142,6 +3153,10 @@ def save_weekly_report():
                 plan.cancelled_count,
                 plan.total_scheduled,
             ) = counts
+            # Only a week whose figures were actually changed is locked against the
+            # automatic refresh; a week saved unchanged keeps refreshing.
+            if previous != tuple(counts):
+                plan.manual_override = True
 
         db.session.commit()
         flash("Weekly survey counts saved.", "success")

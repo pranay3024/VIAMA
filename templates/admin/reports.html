@@ -60,9 +60,10 @@
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
                 <a class="report-button" style="text-decoration:none;display:inline-flex;align-items:center;" href="{{ url_for('admin.cancelled_survey_report') }}">Cancelled survey report</a>
                 <a class="report-button" style="text-decoration:none;display:inline-flex;align-items:center;background:#c2410c;" href="{{ url_for('admin.km_completed_report') }}">KM Completed</a>
+                <a class="report-button" style="text-decoration:none;display:inline-flex;align-items:center;background:#b45309;" href="{{ url_for('admin.delay_days_report') }}">Delay Days</a>
             </div>
         </div>
-        <p class="report-subtitle">Enter the scheduled surveys for each region. The weekly total and graph update as you type.</p>
+        <p class="report-subtitle">Scheduled, conducted, cancelled and the total are filled in automatically from the survey rows, and refresh each day. You can still correct a figure and save it.</p>
         <div class="chart-grid">
             <div class="chart-card">
                 <h3>Conducted vs scheduled</h3>
@@ -73,6 +74,11 @@
                 <h3>Cancelled vs scheduled</h3>
                 <div class="chart-legend"><span><i class="legend-mark cancelled"></i>Cancelled</span><span><i class="legend-mark"></i>Scheduled</span></div>
                 <div class="chart-wrap"><svg id="cancelled-chart" viewBox="0 0 1000 300" role="img" aria-label="Weekly cancelled and scheduled surveys"></svg></div>
+            </div>
+            <div class="chart-card" style="grid-column: 1 / -1;">
+                <h3>Delay days by week</h3>
+                <div class="chart-legend"><span><i class="legend-mark" style="background:#b45309;"></i>Total delay days</span></div>
+                <div class="chart-wrap"><svg id="delay-chart" viewBox="0 0 1000 300" role="img" aria-label="Weekly total delay days"></svg></div>
             </div>
         </div>
 
@@ -108,6 +114,8 @@
     const weeklyChartData = {{ weekly_chart_data|tojson }};
     const weeklyChart = document.getElementById("weekly-chart");
     const cancelledChart = document.getElementById("cancelled-chart");
+    const delayChart = document.getElementById("delay-chart");
+    const weeklyDelayData = {{ weekly_delay_data|tojson }};
 
     function renderBarChart(chart, values, series) {
         const maxValue = Math.max(5, ...values.flatMap((item) => series.map((entry) => Number(item[entry.key]) || 0)));
@@ -152,6 +160,9 @@
         renderBarChart(cancelledChart, weeklyChartData.map((item) => ({ ...item })), [
             { key: "cancelled", label: "Cancelled", color: "#1f4e79" },
             { key: "scheduled", label: "Scheduled", color: "#ff7a00" },
+        ]);
+        renderBarChart(delayChart, weeklyDelayData, [
+            { key: "delay_days", label: "Delay days", color: "#b45309" },
         ]);
     }
 

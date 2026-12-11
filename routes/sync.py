@@ -104,6 +104,17 @@ def _cancelled_form_mails_for(team):
     }), 200
 
 
+@sync_bp.route("/cron/weekly-plan")
+def weekly_plan_sync():
+    """Midnight IST daily: refresh the weekly plan (scheduled, conducted, cancelled, total)."""
+    if not _authorised():
+        return jsonify({"error": "forbidden"}), 403
+
+    from routes.admin import sync_recent_weeks
+
+    return jsonify({"weeks_synced": sync_recent_weeks()}), 200
+
+
 @sync_bp.route("/cron/cancellation-mails")
 def cancellation_mails():
     """Sunday 23:30 IST: run the rescheduled-expiry sweep so the cancellation mails go.

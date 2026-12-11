@@ -2912,6 +2912,79 @@ def request_pdf_reupload(survey_id):
     return redirect(f"/admin/survey/{survey.id}")
 
 
+#: Weekly plan column for each team (the plan's team names are the core.config keys).
+TEAM_PLAN_COLUMN = {"Krish": "north_east", "Aspizo": "up_jh", "Godbole": "odisha"}
+
+
+def sync_weekly_plan(week_no):
+    """Fill one project week's plan row from the portal's survey rows.
+
+    Scheduled per team = every survey row of the week for that team, except
+    pending ones. Conducted = completed. Cancelled = cancelled (either status).
+    Total scheduled = the three team counts added together.
+    """
+    from core.config import team_for_state
+    from utils.visibility import exclude_deleted
+
+    _ensure_weekly_survey_plan_schema()
+    start, end = schedule_views.week_window(week_no)
+    rows = exclude_deleted(Survey.query, Survey).filter(
+        Survey.start_time >= start,
+        Survey.start_time < end,
+    ).with_entities(Survey.state, Survey.status, Survey.captain_status).all()
+
+    team_counts = {column: 0 for column in TEAM_PLAN_COLUMN.values()}
+    conducted = 0
+    cancelled = 0
+    for state, status, captain_status in rows:
+        is_cancelled = status == "cancelled" or captain_status == "cancelled"
+        if is_cancelled:
+            cancelled += 1
+        if status == "pending":
+            continue
+        if status == "completed":
+            conducted += 1
+        column = TEAM_PLAN_COLUMN.get(team_for_state(state))
+        if column:
+            team_counts[column] += 1
+
+    plan = WeeklySurveyPlan.query.filter_by(week_no=week_no).first()
+    if plan is None:
+        plan = WeeklySurveyPlan(week_no=week_no)
+        db.session.add(plan)
+    plan.north_east = team_counts["north_east"]
+    plan.up_jh = team_counts["up_jh"]
+    plan.odisha = team_counts["odisha"]
+    plan.conducted = conducted
+    plan.cancelled_count = cancelled
+    plan.total_scheduled = sum(team_counts.values())
+    db.session.commit()
+    return plan
+
+
+def sync_recent_weeks():
+    """Sync the current week and the one before it. Returns the week numbers synced."""
+    from core.config import ist_now, week_of
+
+    current = week_of(ist_now())
+    if current is None:
+        return []
+    weeks = [week for week in (current - 1, current) if week >= 1]
+    for week in weeks:
+        sync_weekly_plan(week)
+    return weeks
+
+
+def _delay_population():
+    """Surveys the delayed report counts: shown on the dashboard and past pending/ongoing."""
+    from utils.visibility import exclude_deleted
+
+    return exclude_deleted(Survey.query, Survey).filter(
+        Survey.show_on_dashboard.is_(True),
+        Survey.status.notin_(["pending", "ongoing", "cancelled", "rescheduled"]),
+    )
+
+
 @admin_bp.route("/reports")
 def reports():
 
@@ -2922,6 +2995,7 @@ def reports():
         return redirect("/")
 
     _ensure_weekly_survey_plan_schema()
+    sync_recent_weeks()
 
     from datetime import datetime, timedelta
     project_start = datetime(2026, 6, 22)
@@ -2951,12 +3025,79 @@ def reports():
         for week in weeks
     ]
 
+    delay_by_week = {}
+    delay_rows = _delay_population().with_entities(
+        Survey.start_time,
+        Survey.defect_report_delay_days,
+    ).filter(
+        Survey.start_time >= project_start,
+        Survey.start_time < project_start + timedelta(days=last_week * 7),
+    ).all()
+    for start_time, delay_days in delay_rows:
+        if start_time is None:
+            continue
+        week_no = ((start_time.date() - project_start.date()).days // 7) + 1
+        delay_by_week[week_no] = delay_by_week.get(week_no, 0) + (delay_days or 0)
+    weekly_delay_data = [
+        {"week": week, "delay_days": delay_by_week.get(week, 0)}
+        for week in weeks
+    ]
+
     return render_template(
         "admin/reports.html",
         weeks=weeks,
         plans=saved_plans,
         cancelled_by_week=cancelled_by_week,
         weekly_chart_data=weekly_chart_data,
+        weekly_delay_data=weekly_delay_data,
+    )
+
+
+@admin_bp.route("/reports/delay-days")
+def delay_days_report():
+    if not session.get("user_id") or session.get("role") != "admin":
+        return redirect("/")
+
+    from core.config import TEAMS, states_for_team
+    from datetime import datetime, timedelta
+
+    project_start = datetime(2026, 6, 22)
+    current_week = max(1, ((datetime.utcnow().date() - project_start.date()).days // 7) + 1)
+    weeks = range(1, current_week + 1)
+    start_week = safe_week(request.args.get("start_week")) or current_week
+    end_week = safe_week(request.args.get("end_week")) or start_week
+    start_week = min(max(start_week, 1), current_week)
+    end_week = min(max(end_week, 1), current_week)
+    if start_week > end_week:
+        start_week, end_week = end_week, start_week
+
+    selected_team = request.args.get("team", "")
+    if selected_team not in TEAMS:
+        selected_team = ""
+
+    start_date = project_start + timedelta(days=(start_week - 1) * 7)
+    end_date = project_start + timedelta(days=end_week * 7)
+    query = _delay_population().filter(
+        Survey.start_time >= start_date,
+        Survey.start_time < end_date,
+    )
+    if selected_team:
+        query = query.filter(Survey.state.in_(states_for_team(selected_team)))
+
+    surveys = query.all()
+    total_delay_days = sum(survey.defect_report_delay_days or 0 for survey in surveys)
+    delayed_count = sum(1 for survey in surveys if (survey.defect_report_delay_days or 0) > 0)
+
+    return render_template(
+        "admin/delay_days.html",
+        weeks=weeks,
+        start_week=start_week,
+        end_week=end_week,
+        teams=tuple((key, data["display"]) for key, data in TEAMS.items()),
+        selected_team=selected_team,
+        survey_count=len(surveys),
+        delayed_count=delayed_count,
+        total_delay_days=total_delay_days,
     )
 
 

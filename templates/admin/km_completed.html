@@ -37,10 +37,10 @@
         <p class="km-subtitle">Choose the same week for a single-week total, or a start and end week for a range.</p>
         <form class="km-filters" method="GET" action="{{ url_for('admin.km_completed_report') }}">
             <label>From week
-                <select name="start_week">{% for week in weeks %}<option value="{{ week }}" {% if start_week == week %}selected{% endif %}>{{ week }}</option>{% endfor %}</select>
+                <select name="start_week">{% for week, label in week_options %}<option value="{{ week }}" {% if start_week == week %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
             </label>
             <label>To week
-                <select name="end_week">{% for week in weeks %}<option value="{{ week }}" {% if end_week == week %}selected{% endif %}>{{ week }}</option>{% endfor %}</select>
+                <select name="end_week">{% for week, label in week_options %}<option value="{{ week }}" {% if end_week == week %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
             </label>
             <label>Team
                 <select name="team"><option value="">All teams</option>{% for key, label in teams %}<option value="{{ key }}" {% if selected_team == key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>

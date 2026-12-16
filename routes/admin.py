@@ -3334,8 +3334,19 @@ def km_completed_report():
     completed_surveys = query.all()
     total_km = sum(survey.section_length or 0 for survey in completed_surveys)
 
+    # Each week in the dropdowns shows its date range after the number.
+    week_options = []
+    for week in weeks:
+        week_start_date = (project_start + timedelta(days=(week - 1) * 7)).date()
+        week_end_date = week_start_date + timedelta(days=6)
+        week_options.append((
+            week,
+            f"{week} · {week_start_date:%d %b} – {week_end_date:%d %b %Y}",
+        ))
+
     return render_template(
         "admin/km_completed.html",
+        week_options=week_options,
         weeks=weeks,
         current_week=current_week,
         start_week=start_week,

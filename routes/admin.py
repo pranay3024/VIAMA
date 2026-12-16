@@ -3323,15 +3323,18 @@ def km_completed_report():
 
     start_date = project_start + timedelta(days=(start_week - 1) * 7)
     end_date = project_start + timedelta(days=end_week * 7)
+    # Same rule as the admin dashboard's KM: a survey counts only when _km_counted
+    # passes (the completion checks before KM_MAIL_CUTOFF, the mails after it).
     query = Survey.query.filter(
-        Survey.status == "completed",
+        Survey.show_on_dashboard.is_(True),
+        Survey.state.isnot(None),
         Survey.start_time >= start_date,
         Survey.start_time < end_date,
     )
     if selected_team:
         query = query.filter(Survey.state.in_(states_for_team(selected_team)))
 
-    completed_surveys = query.all()
+    completed_surveys = [survey for survey in query.all() if _km_counted(survey)]
     total_km = sum(survey.section_length or 0 for survey in completed_surveys)
 
     # Each week in the dropdowns shows its date range after the number.

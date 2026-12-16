@@ -3051,6 +3051,12 @@ def reports():
         for week in weeks
     ]
 
+    week_dates = {}
+    for week in weeks:
+        week_start_date = (project_start + timedelta(days=(week - 1) * 7)).date()
+        week_end_date = week_start_date + timedelta(days=6)
+        week_dates[week] = f"{week_start_date:%d %b} – {week_end_date:%d %b %Y}"
+
     return render_template(
         "admin/reports.html",
         weeks=weeks,
@@ -3058,6 +3064,7 @@ def reports():
         cancelled_by_week=cancelled_by_week,
         weekly_chart_data=weekly_chart_data,
         weekly_delay_data=weekly_delay_data,
+        week_dates=week_dates,
     )
 
 

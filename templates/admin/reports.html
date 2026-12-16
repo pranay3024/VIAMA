@@ -85,13 +85,14 @@
         <form method="POST" action="{{ url_for('admin.save_weekly_report') }}">
             <div class="report-table-wrap">
                 <table class="manual-table" id="weekly-table">
-                    <thead><tr><th>Sr. No.</th><th>Week</th><th>North East</th><th>UP-JH</th><th>Odisha</th><th>Total survey conducted</th><th>Cancelled</th><th>Total scheduled</th></tr></thead>
+                    <thead><tr><th>Sr. No.</th><th>Week</th><th>Dates</th><th>North East</th><th>UP-JH</th><th>Odisha</th><th>Total survey conducted</th><th>Cancelled</th><th>Total scheduled</th></tr></thead>
                     <tbody>
                     {% for week in weeks %}
                         {% set plan = plans.get(week) %}
                         <tr data-week="{{ week }}">
                             <td>{{ loop.index }}</td>
                             <td>{{ week }}<input type="hidden" name="week_no" value="{{ week }}"></td>
+                            <td style="white-space:nowrap;">{{ week_dates.get(week, '') }}</td>
                             <td><input type="number" min="0" step="1" name="north_east" value="{{ plan.north_east if plan else 0 }}" aria-label="Week {{ week }} North East scheduled"></td>
                             <td><input type="number" min="0" step="1" name="up_jh" value="{{ plan.up_jh if plan else 0 }}" aria-label="Week {{ week }} UP-JH scheduled"></td>
                             <td><input type="number" min="0" step="1" name="odisha" value="{{ plan.odisha if plan else 0 }}" aria-label="Week {{ week }} Odisha scheduled"></td>

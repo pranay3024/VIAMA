@@ -356,19 +356,16 @@ def dashboard():
         deadline = defect_report_deadline(survey.extracted_survey_end_date)
         # Yellow: no survey form uploaded yet (shown yellow, never red).
         survey.no_form = not survey.end_survey_pdf
-        # Red: delayed. A form that is in but has no end date, or a defect report
-        # that is due today or overdue and has not gone out.
+        # Red, the same rule as the admin delayed report: a form that is in but has
+        # no end date, or a defect report that is due today or overdue and not sent.
+        defect_due_now = bool(
+            deadline
+            and not survey.defect_report_email_sent_at
+            and today_ist >= deadline
+        )
         survey.delayed_red = bool(
             not survey.no_form
-            and (
-                not survey.extracted_survey_end_date
-                or (
-                    deadline
-                    and survey.raw_video_email_sent_at
-                    and not survey.defect_report_email_sent_at
-                    and today_ist >= deadline
-                )
-            )
+            and (not survey.extracted_survey_end_date or defect_due_now)
         )
 
     if delayed_only:

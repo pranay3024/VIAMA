@@ -299,17 +299,18 @@ tr.fa-no-form td { background:#fef9c3 !important; color:#713f12; }
 
             </a>
 
-            <button
-                type="submit"
-                class="search-btn">
-
-                Apply Filters
-
-            </button>
-
         </div>
 
     </form>
+
+    <script>
+        // Filters apply as soon as a dropdown changes; there is no Apply button.
+        document.querySelector("form.advanced-filter").addEventListener("change", function (event) {
+            if (event.target.tagName === "SELECT") {
+                this.submit();
+            }
+        });
+    </script>
 
     <div class="table-wrapper">
 

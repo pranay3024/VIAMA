@@ -3179,6 +3179,28 @@ def save_weekly_report():
     return redirect(url_for("admin.reports"))
 
 
+@admin_bp.route("/reports/weekly/refresh", methods=["POST"])
+def refresh_weekly_plan():
+    """Recalculate one week from the survey rows, clearing any hand-typed lock first."""
+    if not session.get("user_id") or session.get("role") != "admin":
+        return redirect("/")
+
+    week_no = safe_week(request.form.get("week_no"))
+    if week_no is None:
+        flash("Choose a week to refresh.", "error")
+        return redirect(url_for("admin.reports"))
+
+    _ensure_weekly_survey_plan_schema()
+    plan = WeeklySurveyPlan.query.filter_by(week_no=week_no).first()
+    if plan is not None and plan.manual_override:
+        plan.manual_override = False
+        db.session.commit()
+
+    sync_weekly_plan(week_no)
+    flash(f"Week {week_no} refreshed from the survey rows.", "success")
+    return redirect(url_for("admin.reports"))
+
+
 @admin_bp.route("/reports/cancelled")
 def cancelled_survey_report():
     if not session.get("user_id") or session.get("role") != "admin":

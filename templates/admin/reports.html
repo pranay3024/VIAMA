@@ -106,6 +106,15 @@
             </div>
             <div class="weekly-actions"><button class="report-button" type="submit">Save weekly counts</button></div>
         </form>
+
+        <form method="POST" action="{{ url_for('admin.refresh_weekly_plan') }}" style="display:flex;gap:8px;align-items:center;justify-content:flex-end;flex-wrap:wrap;margin-top:12px;">
+            <label for="refresh-week" style="font-weight:650;">Recalculate a week from the survey rows</label>
+            <select id="refresh-week" name="week_no" style="padding:8px;border:1px solid #b8c8c9;border-radius:4px;">
+                {% for week in weeks %}<option value="{{ week }}">Week {{ week }}{% if plans.get(week) and plans.get(week).manual_override %} (typed by hand){% endif %}</option>{% endfor %}
+            </select>
+            <button class="report-button" type="submit">Refresh week</button>
+        </form>
+        <p class="report-subtitle" style="margin-top:8px;">A week marked "typed by hand" was changed by a person and is skipped by the daily refresh. Refreshing it here replaces those figures with the survey-row counts.</p>
     </section>
 
 </main>

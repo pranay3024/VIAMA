@@ -29,7 +29,17 @@ def _api_key():
 
 
 def list_defect_report_files():
-    """Return the available defect-report inventory metadata."""
+    """Return the available defect-report inventory metadata.
+
+    Cached briefly (see utils/ttl_cache.py) for the same reason as the raw
+    XLSX list: every dashboard load asks for it.
+    """
+    from utils.ttl_cache import cached_call
+
+    return cached_call("rv_defect_report_inventory", _fetch_defect_report_files)
+
+
+def _fetch_defect_report_files():
     api_key = _api_key()
     if not api_key:
         raise DefectReportUnavailable("RoadVision defect-report API key is not configured")

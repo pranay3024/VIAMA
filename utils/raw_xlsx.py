@@ -95,7 +95,17 @@ def raw_xlsx_is_listed(section_no, upc_code, cycle_no, survey_type, files):
 
 
 def list_raw_xlsx_files():
-    """Return the RoadVision raw-XLSX inventory metadata."""
+    """Return the RoadVision raw-XLSX inventory metadata.
+
+    Cached briefly (see utils/ttl_cache.py): every dashboard load asks for it,
+    and a slow or down RoadVision host must not hold each page for the timeout.
+    """
+    from utils.ttl_cache import cached_call
+
+    return cached_call("rv_raw_xlsx_inventory", _fetch_raw_xlsx_files)
+
+
+def _fetch_raw_xlsx_files():
     api_key = (os.getenv("RV_RAW_XLSX_API_KEY") or "").strip()
     if not api_key:
         raise RuntimeError("RV_RAW_XLSX_API_KEY is not configured")

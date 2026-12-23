@@ -1582,8 +1582,45 @@ View
 
     </table>
 
+    <!-- Pager. Filters are kept: the links carry the current query string. -->
+    {% if total_count > 0 %}
+    <div class="dash-pager" style="display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin:12px 0; font-size:14px;">
+        <span>
+            Showing {{ rows_from }}–{{ rows_to }} of {{ total_count }}
+        </span>
+
+        {% if page > 1 %}
+        <a class="search-btn" href="?{{ pager_query }}{% if pager_query %}&{% endif %}page={{ page - 1 }}">&lsaquo; Prev</a>
+        {% endif %}
+
+        <span>Page {{ page }} of {{ total_pages }}</span>
+
+        {% if page < total_pages %}
+        <a class="search-btn" href="?{{ pager_query }}{% if pager_query %}&{% endif %}page={{ page + 1 }}">Next &rsaquo;</a>
+        {% endif %}
+
+        <label style="margin-left:auto;">
+            Rows per page
+            <select onchange="changeDashboardPageSize(this.value)">
+                {% for size in page_sizes %}
+                <option value="{{ size }}" {% if size == page_size %}selected{% endif %}>{{ size }}</option>
+                {% endfor %}
+            </select>
+        </label>
+    </div>
+    {% endif %}
+
     </div>
 <script>
+
+// Rows per page: keep the filters, go back to the first page.
+function changeDashboardPageSize(size) {
+    const url = new URL(window.location.href);
+    url.searchParams.set("page_size", size);
+    url.searchParams.delete("page");
+    url.searchParams.delete("all");
+    window.location.href = url.toString();
+}
 
 function updateLiveDurations() {
 
@@ -1750,13 +1787,36 @@ document
 
 <script>
 
-function copyExtractList() {
+// The table shows one page of rows. Extract and Export act on every row the
+// filters select, so when the table is paged they fetch the full table first
+// and read the rows from a parsed copy. The rows and their data attributes are
+// the same either way, so each extract works unchanged.
+const DASHBOARD_TABLE_IS_PARTIAL = {{ 'true' if table_is_partial else 'false' }};
+
+async function dashboardRoot() {
+    if (!DASHBOARD_TABLE_IS_PARTIAL) return document;
+    try {
+        const url = new URL(window.location.href);
+        url.searchParams.set("all", "1");
+        url.searchParams.delete("page");
+        const response = await fetch(url.toString(), { credentials: "same-origin" });
+        if (!response.ok) throw new Error("HTTP " + response.status);
+        return new DOMParser().parseFromString(await response.text(), "text/html");
+    } catch (err) {
+        alert("Could not load every row for this filter. Please try again.");
+        return null;
+    }
+}
+
+async function copyExtractList() {
+    const root = await dashboardRoot();
+    if (!root) return;
 
     const urlParams = new URLSearchParams(window.location.search);
     const activeFilter = urlParams.get("status") || "";
 
     const rows = Array.from(
-        document.querySelectorAll("tr[data-extract]")
+        root.querySelectorAll("tr[data-extract]")
     );
 
     // ==========================================
@@ -2084,10 +2144,12 @@ function copyExtractList() {
 
 </script>
 <script>
-function copyVideoUploadExtract() {
+async function copyVideoUploadExtract() {
+    const root = await dashboardRoot();
+    if (!root) return;
 
     const lines = Array.from(
-        document.querySelectorAll("tr[data-extract]")
+        root.querySelectorAll("tr[data-extract]")
     ).map(function(row) {
 
         const extract = row.getAttribute("data-extract");
@@ -2136,11 +2198,13 @@ function copyVideoUploadExtract() {
  * both read false - so forms sent back for correction are still included.
  */
 // Raw excel received for the rows on screen, as section_Cycle, one per line.
-function copyRawExcelExtract() {
+async function copyRawExcelExtract() {
+    const root = await dashboardRoot();
+    if (!root) return;
 
     const seen = new Set();
     const lines = Array.from(
-        document.querySelectorAll('tr[data-raw-excel="true"][data-extract]')
+        root.querySelectorAll('tr[data-raw-excel="true"][data-extract]')
     ).map(function(row) {
         return row.getAttribute("data-extract");
     }).filter(function(label) {
@@ -2163,10 +2227,12 @@ function copyRawExcelExtract() {
         });
 }
 
-function copyPendingApprovalExtract() {
+async function copyPendingApprovalExtract() {
+    const root = await dashboardRoot();
+    if (!root) return;
 
     const rows = Array.from(
-        document.querySelectorAll("tr[data-pending-label]")
+        root.querySelectorAll("tr[data-pending-label]")
     );
 
     if (!rows.length) {
@@ -2247,10 +2313,12 @@ function copyPendingApprovalExtract() {
 
 // Stretches the system auto-rescheduled that the captain has not given a reason
 // for yet, so they can be asked to reschedule them in the portal.
-function copyAutoRescheduledExtract() {
+async function copyAutoRescheduledExtract() {
+    const root = await dashboardRoot();
+    if (!root) return;
 
     const rows = Array.from(
-        document.querySelectorAll("tr[data-stretch-cycle]")
+        root.querySelectorAll("tr[data-stretch-cycle]")
     );
     const seen = {};
     const labels = [];
@@ -2284,10 +2352,12 @@ function copyAutoRescheduledExtract() {
         });
 }
 
-function copyAutoCancelledExtract() {
+async function copyAutoCancelledExtract() {
+    const root = await dashboardRoot();
+    if (!root) return;
 
     const rows = Array.from(
-        document.querySelectorAll("tr[data-stretch-cycle]")
+        root.querySelectorAll("tr[data-stretch-cycle]")
     );
     const seen = {};
     const labels = [];
@@ -2337,9 +2407,11 @@ function showCaptainReason(button) {
 
 <script>
 
-function exportDashboardToExcel() {
+async function exportDashboardToExcel() {
+    const root = await dashboardRoot();
+    if (!root) return;
 
-    const table = document.querySelector(".survey-table");
+    const table = root.querySelector(".survey-table");
 
     if (!table) {
         alert("Dashboard table not found.");

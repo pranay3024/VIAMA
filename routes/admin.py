@@ -12,7 +12,6 @@ from flask import session
 from flask import jsonify
 import pytz
 import logging
-from urllib.parse import urlencode
 from sqlalchemy import and_, case, func, or_
 from sqlalchemy.orm import defer
 from core.config import IST, ist_date, stretch_key, stretch_key_expr
@@ -1110,30 +1109,6 @@ from datetime import datetime
 KM_MAIL_CUTOFF = datetime(2026, 11, 2)
 
 
-DASHBOARD_PAGE_SIZES = (25, 50, 100, 200)
-DASHBOARD_PAGE_SIZE = 50
-
-
-def _km_counted_clause():
-    """SQL form of _km_counted(), so KM can be summed in the database."""
-    return or_(
-        and_(
-            Survey.start_time < KM_MAIL_CUTOFF,
-            Survey.survey_form_completed.is_(True),
-            Survey.task1_completed.is_(True),
-            Survey.task2_completed.is_(True),
-        ),
-        and_(
-            or_(
-                Survey.start_time >= KM_MAIL_CUTOFF,
-                Survey.start_time.is_(None),
-            ),
-            Survey.raw_video_email_sent_at.isnot(None),
-            Survey.defect_report_email_sent_at.isnot(None),
-        ),
-    )
-
-
 def _km_counted(survey):
     """Whether a survey's section length counts toward KM."""
     if survey.start_time and survey.start_time < KM_MAIL_CUTOFF:
@@ -1811,9 +1786,9 @@ def admin_dashboard():
         Survey.raw_video_excel_file,
     )
 
-    # Ordered query for the rows on screen. Fetched one page at a time below;
-    # nothing here runs until .all() / .offset() is called.
-    ordered_query = query.order_by(
+    all_surveys = query.options(
+        *(defer(col) for col in _heavy_survey_cols)
+    ).order_by(
     case(
 
         # 1. PDF Re-upload Required
@@ -1886,35 +1861,11 @@ def admin_dashboard():
         else_=10
     ),
 
-    Survey.start_time.desc(),
-    Survey.id.desc(),
-)
+    Survey.start_time.desc()
 
-    all_surveys_query = ordered_query.options(
-        *(defer(col) for col in _heavy_survey_cols)
-    )
+).all()
 
-    # -----------------------------------
-    # PAGINATION
-    #
-    # Only one page of rows is loaded and drawn. Counts, the extract lists and
-    # the KM figures cover the whole filtered set, so they do not change with
-    # the page being viewed. "all=1" returns the full table; the Extract and
-    # Export buttons fetch it on click so they still act on every matching row.
-    # -----------------------------------
-
-    page_size = safe_int(request.args.get("page_size"), minimum=10, maximum=200) or DASHBOARD_PAGE_SIZE
-    if page_size not in DASHBOARD_PAGE_SIZES:
-        page_size = DASHBOARD_PAGE_SIZE
-    show_all = request.args.get("all") == "1"
-    requested_page = safe_int(request.args.get("page"), minimum=1) or 1
-
-    # The two "delayed" filters depend on the deadline and today's date, which
-    # SQL cannot express here, so for those the filtered list is built in
-    # Python and then cut into pages.
-    paged_by_python = status in ("pdf_delayed", "video_delayed")
-
-    if paged_by_python:
+    if status in ("pdf_delayed", "video_delayed"):
         def deadline_passed(survey):
             end_time_ist = (
                 survey.end_time + ist_offset
@@ -1925,32 +1876,11 @@ def admin_dashboard():
             ) + timedelta(hours=13)
             return now_ist > deadline_ist
 
-        filtered_surveys = [
-            survey for survey in all_surveys_query.all()
+        all_surveys = [
+            survey for survey in all_surveys
             if deadline_passed(survey)
         ]
-        total_count = len(filtered_surveys)
-    else:
-        filtered_surveys = None
-        total_count = query.count()
 
-    total_pages = max(1, -(-total_count // page_size))
-    page = min(requested_page, total_pages)
-    page_offset = (page - 1) * page_size
-
-    if paged_by_python:
-        all_surveys = (
-            filtered_surveys
-            if show_all
-            else filtered_surveys[page_offset:page_offset + page_size]
-        )
-    else:
-        page_query = all_surveys_query.offset(page_offset).limit(page_size)
-        all_surveys = (
-            all_surveys_query.all() if show_all else page_query.all()
-        )
-
-    # Only the rows on this page need the RoadVision match lookup.
     try:
         survey_match_report(all_surveys, timeout=5)
     except Exception:
@@ -1958,20 +1888,10 @@ def admin_dashboard():
             survey.bucket_video_upload_time = None
 
 
-    # Cycles come from the whole filtered set, not just this page, so the
-    # dropdown does not lose a cycle because it is on another page.
-    if paged_by_python:
-        cycle_values = {survey.cycle_no for survey in filtered_surveys}
-    else:
-        cycle_values = {
-            row[0]
-            for row in query.with_entities(Survey.cycle_no).distinct().all()
-        }
-
     cycles = [
         (cycle_no,)
         for cycle_no in sorted(
-            cycle_values,
+            {survey.cycle_no for survey in all_surveys},
             key=lambda value: (value is None, value or 0),
         )
     ]
@@ -2013,40 +1933,6 @@ def admin_dashboard():
     "Completed": []
 }
 
-    # Extract lists cover every row the filters select, in table order - not
-    # just the page on screen. Only four columns are read for this.
-    if paged_by_python:
-        extract_source = [
-            (s.upc_code, s.cycle_no, s.status, s.pdf_reupload_required)
-            for s in filtered_surveys
-        ]
-    else:
-        extract_source = ordered_query.with_entities(
-            Survey.upc_code,
-            Survey.cycle_no,
-            Survey.status,
-            Survey.pdf_reupload_required,
-        ).all()
-
-    for upc_value, cycle_value, status_value, reupload_value in extract_source:
-        extract_key = f"{upc_value}_Cycle{cycle_value}"
-        if reupload_value:
-            extract_groups["PDF Re-upload Required"].append(extract_key)
-        elif status_value == "groundwork_completed":
-            extract_groups[
-                "Groundwork Completed - Video and Form Pending"
-            ].append(extract_key)
-        elif status_value == "video_pending":
-            extract_groups["Video Pending"].append(extract_key)
-        elif status_value == "ongoing":
-            extract_groups["Ongoing"].append(extract_key)
-        elif status_value == "rescheduled":
-            extract_groups["Rescheduled"].append(extract_key)
-        elif status_value == "cancelled":
-            extract_groups["Cancelled"].append(extract_key)
-        elif status_value == "completed":
-            extract_groups["Completed"].append(extract_key)
-
     assignment_by_upc = {}
     assignment_by_section_state = {}
     for assignment in assignment_rows:
@@ -2055,6 +1941,8 @@ def admin_dashboard():
         section_state_key = (assignment.section_no, assignment.state)
         if section_state_key not in assignment_by_section_state:
             assignment_by_section_state[section_state_key] = assignment
+
+    current_state_km = {}
 
     # Raw Excel Received: the file is in the RoadVision raw-XLSX list for this
     # stretch and cycle, or it was already stamped as received.
@@ -2079,6 +1967,19 @@ def admin_dashboard():
         log.warning("RoadVision defect-report inventory unavailable: %s", exc)
         dashboard_defect_files = []
         find_defect_report_file = None
+
+    # "Form received" is read once per row. The PDF column is deferred (it is
+    # large), so reading it per row cost one database round trip per survey.
+    # Ask the database once for the ids that have a form instead.
+    form_received_ids = {
+        row[0]
+        for row in query.with_entities(Survey.id).filter(
+            Survey.end_survey_pdf.isnot(None)
+        ).all()
+    }
+
+    for survey in all_surveys:
+        survey.has_form_pdf = survey.id in form_received_ids
 
     for survey in all_surveys:
         survey.raw_excel_received = bool(
@@ -2114,6 +2015,24 @@ def admin_dashboard():
         survey.display_survey_form_completed_at = _ist_wall(survey.survey_form_completed_at)
         survey.display_task1_completed_at = _ist_wall(survey.task1_completed_at)
         survey.display_task2_completed_at = _ist_wall(survey.task2_completed_at)
+        extract_key = f"{survey.upc_code}_Cycle{survey.cycle_no}"
+        if survey.pdf_reupload_required:
+            extract_groups["PDF Re-upload Required"].append(extract_key)
+        elif survey.status == "groundwork_completed":
+            extract_groups[
+                "Groundwork Completed - Video and Form Pending"
+            ].append(extract_key)
+        elif survey.status == "video_pending":
+            extract_groups["Video Pending"].append(extract_key)
+        elif survey.status == "ongoing":
+            extract_groups["Ongoing"].append(extract_key)
+        elif survey.status == "rescheduled":
+            extract_groups["Rescheduled"].append(extract_key)
+        elif survey.status == "cancelled":
+            extract_groups["Cancelled"].append(extract_key)
+        elif survey.status == "completed":
+            extract_groups["Completed"].append(extract_key)
+
         assignment = None
         if survey.upc_code:
             assignment = assignment_by_upc.get(survey.upc_code)
@@ -2125,6 +2044,12 @@ def admin_dashboard():
             (assignment.captain_status_reason or "").strip()
             if assignment else None
         )
+
+        if survey.state and _km_counted(survey):
+            current_state_km[survey.state] = (
+                current_state_km.get(survey.state, 0)
+                + (survey.section_length or 0)
+            )
 
         survey.scheduled_day = survey.survey_day
 
@@ -2298,29 +2223,6 @@ def admin_dashboard():
         state_name: float(km or 0) for state_name, km in overall_km_rows
     }
 
-    # KM for every row the filters select, not only the page on screen. Same
-    # rule as _km_counted(), evaluated in the database.
-    if paged_by_python:
-        current_state_km = {}
-        for survey in filtered_surveys:
-            if survey.state and _km_counted(survey):
-                current_state_km[survey.state] = (
-                    current_state_km.get(survey.state, 0)
-                    + (survey.section_length or 0)
-                )
-    else:
-        current_state_km = {
-            state_name: float(km or 0)
-            for state_name, km in query.with_entities(
-                Survey.state,
-                func.coalesce(func.sum(Survey.section_length), 0),
-            ).filter(
-                Survey.state.isnot(None),
-                Survey.state != "",
-                _km_counted_clause(),
-            ).group_by(Survey.state).all()
-        }
-
     total_km = sum(current_state_km.values())
     overall_total_km = sum(overall_state_km.values())
 
@@ -2451,29 +2353,7 @@ def admin_dashboard():
     current_state_km=current_state_km,
     overall_state_km=overall_state_km,
     total_km=round(total_km, 2),
-    overall_total_km=round(overall_total_km, 2),
-    # Pagination. table_is_partial tells the template the rows on screen are
-    # only one page, so Extract/Export fetch the full list before they copy.
-    page=page,
-    page_size=page_size,
-    page_sizes=DASHBOARD_PAGE_SIZES,
-    total_pages=total_pages,
-    total_count=total_count,
-    table_is_partial=total_count > len(all_surveys),
-    rows_from=(
-        0 if total_count == 0
-        else 1 if show_all
-        else page_offset + 1
-    ),
-    rows_to=(
-        total_count if show_all
-        else page_offset + len(all_surveys)
-    ) if total_count else 0,
-    pager_query=urlencode([
-        (key, value)
-        for key, value in request.args.items()
-        if key not in ("page", "all")
-    ]),
+    overall_total_km=round(overall_total_km, 2)
     )
     return _html
 

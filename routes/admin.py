@@ -12,6 +12,8 @@ from flask import session
 from flask import jsonify
 import pytz
 import logging
+from utils.ttl_cache import cached_call
+from types import SimpleNamespace
 from sqlalchemy import and_, case, func, or_
 from sqlalchemy.orm import defer
 from core.config import IST, ist_date, stretch_key, stretch_key_expr
@@ -1109,6 +1111,51 @@ from datetime import datetime
 KM_MAIL_CUTOFF = datetime(2026, 11, 2)
 
 
+# Large file columns. Deferred so list queries do not pull them in; anything
+# that needs one must read it with its own query, once.
+_LIGHT_SURVEY_DEFER_COLS = (
+    Survey.end_survey_pdf,
+    Survey.end_survey_photo,
+    Survey.dashcam_photo,
+    Survey.settings_photo,
+    Survey.defect_report_file,
+    Survey.raw_video_excel_file,
+)
+
+
+def _newest_survey_by_stretch(section_nos, newest_by="start"):
+    """Newest survey of each stretch, in ONE query.
+
+    The missed-survey screens and the Monday reset used to run one query per
+    assignment to find the stretch's latest survey (an N+1 that grew with every
+    missed row). This loads them together and keeps the first row per stretch.
+
+    newest_by="start": latest start_time, then id (the "previous survey" rule).
+    newest_by="cycle": highest cycle_no, then id (the "latest cycle" rule).
+    Returns {stretch_key: Survey}.
+    """
+    keys = list({stretch_key(section_no) for section_no in section_nos if section_no})
+    if not keys:
+        return {}
+
+    if newest_by == "cycle":
+        order = (Survey.cycle_no.desc(), Survey.id.desc())
+    else:
+        order = (Survey.start_time.desc(), Survey.id.desc())
+
+    rows = (
+        Survey.query.options(*(defer(col) for col in _LIGHT_SURVEY_DEFER_COLS))
+        .filter(stretch_key_expr(Survey.section_no).in_(keys))
+        .order_by(*order)
+        .all()
+    )
+
+    newest = {}
+    for row in rows:
+        newest.setdefault(stretch_key(row.section_no), row)
+    return newest
+
+
 def _km_counted(survey):
     """Whether a survey's section length counts toward KM."""
     if survey.start_time and survey.start_time < KM_MAIL_CUTOFF:
@@ -1252,18 +1299,31 @@ def admin_dashboard():
             status="missed"
         ).all()
 
+        latest_by_stretch = _newest_survey_by_stretch(
+            (row.section_no for row in missed_assignments),
+            newest_by="start",
+        )
+
+        previous_week_end_for_history = (week_start - timedelta(days=1)).date()
+        existing_history_keys = {
+            (row.section_no, row.cycle_no)
+            for row in MissedSurveyHistory.query.filter_by(
+                missed_date=previous_week_end_for_history
+            ).with_entities(
+                MissedSurveyHistory.section_no,
+                MissedSurveyHistory.cycle_no,
+            ).all()
+        }
+
         for assignment in missed_assignments:
 
             # =================================================
             # FIND LATEST SURVEY FOR THIS STRETCH
             # =================================================
 
-            latest_survey = Survey.query.filter(
-                stretch_key_expr(Survey.section_no) == stretch_key(assignment.section_no)
-            ).order_by(
-                Survey.start_time.desc(),
-                Survey.id.desc()
-            ).first()
+            latest_survey = latest_by_stretch.get(
+                stretch_key(assignment.section_no)
+            )
 
             # =================================================
             # CALCULATE MISSED CYCLE
@@ -1286,13 +1346,10 @@ def admin_dashboard():
             # PREVENT DUPLICATE HISTORY
             # =================================================
 
-            existing_history = MissedSurveyHistory.query.filter_by(
-                section_no=str(assignment.section_no),
-                cycle_no=missed_cycle,
-                missed_date=previous_week_end
-            ).first()
+            history_key = (str(assignment.section_no), missed_cycle)
 
-            if not existing_history:
+            if history_key not in existing_history_keys:
+                existing_history_keys.add(history_key)
 
                 history = MissedSurveyHistory(
                     section_no=str(assignment.section_no),
@@ -1728,11 +1785,20 @@ def admin_dashboard():
         })
     ]
     
-    captains = User.query.filter_by(
-        role="captain"
-    ).order_by(
-        User.name
-    ).all()
+    # Captain names and section numbers change rarely (when a user or a survey
+    # is added), so they are kept for a few minutes instead of re-read on every
+    # load. Stored as plain values, not ORM objects, so they outlive the session.
+    captains = cached_call(
+        "admin_captain_names",
+        lambda: [
+            SimpleNamespace(name=row[0])
+            for row in db.session.query(User.name)
+            .filter_by(role="captain")
+            .order_by(User.name)
+            .all()
+        ],
+        ok_ttl=300,
+    )
 
 # -----------------------------
 # SECTION NO DROPDOWN
@@ -1744,21 +1810,25 @@ def admin_dashboard():
         except (TypeError, ValueError):
             return (1, str(value or ""))
 
-    sections = sorted(
+    sections = cached_call(
+        "admin_section_numbers",
+        lambda: sorted(
         {
-            row[0]
-            for row in (
-                db.session.query(Survey.section_no)
-                .filter(
-                    Survey.show_on_dashboard.is_(True),
-                    Survey.section_no.isnot(None),
+                row[0]
+                for row in (
+                    db.session.query(Survey.section_no)
+                    .filter(
+                        Survey.show_on_dashboard.is_(True),
+                        Survey.section_no.isnot(None),
+                    )
+                    .distinct()
+                    .all()
                 )
-                .distinct()
-                .all()
-            )
-            if row[0]
-        },
-        key=_section_sort_key,
+                if row[0]
+            },
+            key=_section_sort_key,
+        ),
+        ok_ttl=300,
     )
 
 # -----------------------------
@@ -2507,14 +2577,16 @@ def admin_missed():
     missed_extract_list = []
     missed_cycle_map = {}
 
+    previous_by_stretch = _newest_survey_by_stretch(
+        (row.section_no for row in missed_surveys),
+        newest_by="start",
+    )
+
     for assignment in missed_surveys:
 
-        previous_survey = Survey.query.filter(
-            stretch_key_expr(Survey.section_no) == stretch_key(assignment.section_no)
-        ).order_by(
-            Survey.start_time.desc(),
-            Survey.id.desc()
-        ).first()
+        previous_survey = previous_by_stretch.get(
+            stretch_key(assignment.section_no)
+        )
 
         # -----------------------------------------------------
         # EXISTING SURVEY FOR THIS STRETCH
@@ -2611,13 +2683,16 @@ def missed_extract():
 
     missed_list = []
 
+    latest_by_stretch = _newest_survey_by_stretch(
+        (row.section_no for row in missed_surveys),
+        newest_by="cycle",
+    )
+
     for assignment in missed_surveys:
 
-        latest_survey = Survey.query.filter_by(
-            section_no=assignment.section_no
-        ).order_by(
-            Survey.cycle_no.desc()
-        ).first()
+        latest_survey = latest_by_stretch.get(
+            stretch_key(assignment.section_no)
+        )
 
         if latest_survey:
             next_cycle = latest_survey.cycle_no + 1
@@ -3081,6 +3156,11 @@ def save_weekly_report():
         request.form.getlist("total_scheduled"),
     )
 
+    # One read for every saved week, instead of one query per row saved.
+    plans_by_week = {
+        plan.week_no: plan for plan in WeeklySurveyPlan.query.all()
+    }
+
     try:
         for values in zip(weeks, *columns):
             week_no = int(values[0])
@@ -3088,7 +3168,7 @@ def save_weekly_report():
             if week_no < 1 or any(count < 0 for count in counts):
                 raise ValueError
 
-            plan = WeeklySurveyPlan.query.filter_by(week_no=week_no).first()
+            plan = plans_by_week.get(week_no)
             if not any(counts):
                 if plan:
                     db.session.delete(plan)

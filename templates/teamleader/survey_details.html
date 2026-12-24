@@ -67,6 +67,7 @@ if display_start_time else '-' }}
 {% if survey.dashcam_photo %}
 
 <img
+        loading="lazy" decoding="async"
 src="{{ survey.dashcam_photo }}"
 style="width:100%;border-radius:12px;">
 
@@ -83,6 +84,7 @@ style="width:100%;border-radius:12px;">
 {% if survey.end_survey_photo %}
 
 <img
+        loading="lazy" decoding="async"
 src="{{ survey.end_survey_photo }}"
 style="width:100%;border-radius:12px;">
 
@@ -100,6 +102,7 @@ style="width:100%;border-radius:12px;">
 
 </div>
 
+<script src="{{ url_for('static', filename='js/instant-ui.js') }}" defer></script>
 </body>
 
 </html>
